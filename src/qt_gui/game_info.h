@@ -8,6 +8,7 @@
 
 #include "common/config.h"
 #include "core/file_format/psf.h"
+#include "core/file_sys/fs.h"
 #include "game_list_utils.h"
 
 class GameInfoClass : public QObject {
@@ -43,13 +44,19 @@ public:
                                  std::filesystem::path& update_folder,
                                  std::filesystem::path& patch_folder,
                                  std::filesystem::path& game_folder) {
-        if (std::filesystem::exists(update_folder / "sce_sys" / sceItem)) {
-            gameItem = update_folder / "sce_sys" / sceItem;
-        } else if (std::filesystem::exists(patch_folder / "sce_sys" / sceItem)) {
-            gameItem = patch_folder / "sce_sys" / sceItem;
-        } else {
-            gameItem = game_folder / "sce_sys" / sceItem;
+        const std::string rel_path = "sce_sys/" + sceItem;
+        for (const auto& overlay : {update_folder, patch_folder}) {
+            const auto root = Core::FileSys::ResolveGameRoot(overlay);
+            if (!root) {
+                continue;
+            }
+            if (auto path = Core::FileSys::ResolveGameFilePath(*root, rel_path)) {
+                gameItem = *path;
+                return;
+            }
         }
+        gameItem = Core::FileSys::ResolveGameFilePath(game_folder, rel_path)
+                       .value_or(game_folder / "sce_sys" / sceItem);
     }
 
     static bool CompareStrings(const GameInfo& a, const GameInfo& b) {
@@ -63,10 +70,8 @@ public:
         GameInfo game;
         game.path = filePath;
         std::filesystem::path param_sfo_path;
-        std::filesystem::path game_update_path = filePath;
-        game_update_path += "-UPDATE";
-        std::filesystem::path game_patch_path = filePath;
-        game_patch_path += "-patch";
+        std::filesystem::path game_update_path = Core::FileSys::OverlayPath(filePath, "-UPDATE");
+        std::filesystem::path game_patch_path = Core::FileSys::OverlayPath(filePath, "-patch");
         SceUpdateChecker("param.sfo", param_sfo_path, game_update_path, game_patch_path, game.path);
 
         PSF psf;

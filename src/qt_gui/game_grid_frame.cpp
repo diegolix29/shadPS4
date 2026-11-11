@@ -7,7 +7,6 @@
 #include <QTimer>
 #include "common/path_util.h"
 #include "common/types.h"
-#include "common/zar_fs.h"
 #include "game_grid_frame.h"
 #include "main_window.h"
 #include "qt_gui/compatibility_info.h"
@@ -573,23 +572,7 @@ void GameGridFrame::PopulateZarList() {
         QListWidgetItem* item = new QListWidgetItem(name);
         item->setData(Qt::UserRole, QString::fromStdString(zar_game.path.string()));
 
-        if (Common::FS::Zar::IsZarArchive(zar_game.path)) {
-            std::filesystem::path icon_path = zar_game.path / "sce_sys" / "icon0.png";
-            if (Common::FS::Zar::Exists(icon_path)) {
-                auto file_handle = Common::FS::Zar::OpenFile(icon_path);
-                if (file_handle) {
-                    u64 file_size = file_handle->GetSize();
-                    std::vector<u8> icon_data(file_size);
-                    file_handle->Read(icon_data.data(), file_size);
-                    QPixmap pixmap;
-                    pixmap.loadFromData(icon_data.data(), file_size);
-                    if (!pixmap.isNull()) {
-                        item->setIcon(QIcon(
-                            pixmap.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
-                    }
-                }
-            }
-        } else if (!zar_game.icon.isNull()) {
+        if (!zar_game.icon.isNull()) {
             item->setIcon(QIcon(QPixmap::fromImage(zar_game.icon)));
         } else {
             QString iconPath;

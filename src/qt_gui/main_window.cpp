@@ -40,6 +40,7 @@
 #include "common/string_util.h"
 #include "control_settings.h"
 #include "core/emulator_state.h"
+#include "core/file_sys/fs.h"
 #include "core/ipc/ipc.h"
 
 #include "core/libraries/audio/audioout.h"
@@ -2861,16 +2862,15 @@ void MainWindow::StartGameWithArgs(QStringList args, int forcedIndex) {
     bool ignorePatches = false;
 
     if (!file.empty()) {
-        auto game_folder_name = file.filename().string();
+        auto game_folder_name = Core::FileSys::StripZArchiveExtension(file).filename().string();
         auto base_folder = file;
         auto parent = base_folder.parent_path();
 
         auto findFolderVariant =
             [&](const std::vector<std::string>& variants) -> std::filesystem::path {
             for (const auto& name : variants) {
-                auto path = parent / name;
-                if (std::filesystem::exists(path)) {
-                    return path;
+                if (auto path = Core::FileSys::ResolveGameRoot(parent / name)) {
+                    return *path;
                 }
             }
             return {};
@@ -2883,7 +2883,7 @@ void MainWindow::StartGameWithArgs(QStringList args, int forcedIndex) {
         auto mods_folder = findFolderVariant(
             {game_folder_name + "-MODS", game_folder_name + "-mods", game_folder_name + "-Mods"});
 
-        bool hasUpdate = !update_folder.empty() && std::filesystem::is_directory(update_folder);
+        bool hasUpdate = !update_folder.empty();
         bool hasMods = !mods_folder.empty() && std::filesystem::exists(mods_folder);
 
         if (!runningGameSerial.empty()) {
@@ -2926,7 +2926,7 @@ void MainWindow::StartGameWithArgs(QStringList args, int forcedIndex) {
     std::filesystem::path path = Common::FS::PathFromQString(gamePath);
     std::filesystem::path launchPath = path;
 
-    if (path.filename() == "eboot.bin") {
+    if (path.filename() == "eboot.bin" && std::filesystem::is_directory(path.parent_path())) {
         const auto parentDir = path.parent_path();
         for (auto& entry : std::filesystem::directory_iterator(parentDir)) {
             if (!entry.is_regular_file())
@@ -2947,7 +2947,7 @@ void MainWindow::StartGameWithArgs(QStringList args, int forcedIndex) {
     if (gamePath.isEmpty())
         return;
 
-    if (path.filename() == "eboot.bin") {
+    if (path.filename() == "eboot.bin" && std::filesystem::is_directory(path.parent_path())) {
         const auto parentDir = path.parent_path();
         for (auto& entry : std::filesystem::directory_iterator(parentDir)) {
             if (!entry.is_regular_file())

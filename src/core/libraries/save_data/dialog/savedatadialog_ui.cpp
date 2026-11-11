@@ -8,7 +8,6 @@
 #include "common/elf_info.h"
 #include "common/singleton.h"
 #include "common/string_util.h"
-#include "common/zar_fs.h"
 #include "core/file_format/psf.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/save_data/save_instance.h"

@@ -24,6 +24,7 @@
 #include "common/path_util.h"
 #include "common/scm_rev.h"
 #include "compatibility_info.h"
+#include "core/file_sys/fs.h"
 #include "core/ipc/ipc_client.h"
 #include "game_info.h"
 #include "qt_gui/game_specific_dialog.h"
@@ -80,6 +81,67 @@ enum class GameAction {
 
 class GuiContextMenus : public QObject {
     Q_OBJECT
+
+    // An update/patch/mods overlay next to the game, as a folder or a .zar archive.
+    static std::optional<std::filesystem::path> FindOverlay(
+        const std::filesystem::path& game, std::initializer_list<std::string_view> suffixes) {
+        for (const auto suffix : suffixes) {
+            if (auto root =
+                    Core::FileSys::ResolveGameRoot(Core::FileSys::OverlayPath(game, suffix))) {
+                return root;
+            }
+        }
+        return std::nullopt;
+    }
+
+    // Opens a folder, or shows an archive selected in the file manager.
+    static void RevealPath(const std::filesystem::path& path) {
+        QString qpath;
+        Common::FS::PathToQString(qpath, path);
+        if (std::filesystem::is_directory(path)) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(qpath));
+            return;
+        }
+#ifdef Q_OS_WIN
+        QProcess::startDetached("explorer", {"/select,", QDir::toNativeSeparators(qpath)});
+#elif defined(Q_OS_MAC)
+        QProcess::startDetached("open", {"-R", qpath});
+#else
+        QString parent;
+        Common::FS::PathToQString(parent, path.parent_path());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(parent));
+#endif
+    }
+
+    // A host folder holding the game's sce_sys/trophy files. Archives are extracted to the cache.
+    static std::filesystem::path TrophyGameRoot(const std::filesystem::path& game_root) {
+        if (!Core::FileSys::IsZArchiveFile(game_root)) {
+            return game_root;
+        }
+        const auto backend = Core::FileSys::OpenGameBackend(game_root);
+        if (!backend) {
+            return game_root;
+        }
+        std::optional<std::filesystem::path> extracted;
+        if (auto dir = backend->OpenDir("sce_sys/trophy")) {
+            Core::FileSys::DirEntry entry;
+            while (dir->Next(entry)) {
+                if (entry.is_directory) {
+                    continue;
+                }
+                if (auto path = Core::FileSys::ResolveGameFilePath(game_root, "sce_sys/trophy/" +
+                                                                                  entry.name)) {
+                    extracted = path;
+                }
+            }
+        }
+        return extracted ? extracted->parent_path().parent_path().parent_path() : game_root;
+    }
+
+    static std::filesystem::path UpdatedGameRoot(const std::filesystem::path& game) {
+        return FindOverlay(game, {"-UPDATE", "-patch"}).value_or(game);
+    }
+
 public:
     inline int ExecuteGameAction(GameAction action, int itemID, QVector<GameInfo>& m_games,
                                  std::shared_ptr<CompatibilityInfoClass> m_compat_info,
@@ -100,30 +162,18 @@ public:
             launch_func({"--config-global"});
             break;
 
-        case GameAction::OpenGameFolder: {
-            QString path;
-            Common::FS::PathToQString(path, game.path);
-            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        case GameAction::OpenGameFolder:
+            RevealPath(game.path);
             break;
-        }
 
         case GameAction::OpenModsFolder: {
             QString modsPath;
-            Common::FS::PathToQString(modsPath, game.path);
+            Common::FS::PathToQString(modsPath, Core::FileSys::OverlayPath(game.path, ""));
 
             QStringList modSuffixes = {"-mods", "-MODS", "-Mods"};
-            bool found = false;
-
-            for (const QString& suffix : modSuffixes) {
-                QString testPath = modsPath + suffix;
-                if (std::filesystem::exists(Common::FS::PathFromQString(testPath))) {
-                    QDesktopServices::openUrl(QUrl::fromLocalFile(testPath));
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found) {
+            if (const auto mods = FindOverlay(game.path, {"-mods", "-MODS", "-Mods"})) {
+                RevealPath(*mods);
+            } else {
                 QStringList expectedPaths;
                 for (const QString& suffix : modSuffixes) {
                     expectedPaths << modsPath + suffix;
@@ -136,15 +186,8 @@ public:
         }
 
         case GameAction::OpenUpdateFolder: {
-            QString updatePath;
-            Common::FS::PathToQString(updatePath, game.path);
-            QString updatePath1 = updatePath + "-UPDATE";
-            QString updatePath2 = updatePath + "-patch";
-
-            if (std::filesystem::exists(Common::FS::PathFromQString(updatePath1))) {
-                QDesktopServices::openUrl(QUrl::fromLocalFile(updatePath1));
-            } else if (std::filesystem::exists(Common::FS::PathFromQString(updatePath2))) {
-                QDesktopServices::openUrl(QUrl::fromLocalFile(updatePath2));
+            if (const auto update = FindOverlay(game.path, {"-UPDATE", "-patch"})) {
+                RevealPath(*update);
             } else {
                 QMessageBox::information(nullptr, tr("Update Folder"),
                                          QString(tr("Update folder not found for this game.")));
@@ -422,26 +465,15 @@ public:
         }
 
         if (selected == openGameFolder) {
-            QString folderPath;
-            Common::FS::PathToQString(folderPath, m_games[itemID].path);
-            QDesktopServices::openUrl(QUrl::fromLocalFile(folderPath));
+            RevealPath(m_games[itemID].path);
         }
 
         if (selected == openUpdateFolder) {
-            QString open_update_path;
-            Common::FS::PathToQString(open_update_path, m_games[itemID].path);
-            open_update_path += "-UPDATE";
-            if (std::filesystem::exists(Common::FS::PathFromQString(open_update_path))) {
-                QDesktopServices::openUrl(QUrl::fromLocalFile(open_update_path));
+            if (const auto update = FindOverlay(m_games[itemID].path, {"-UPDATE", "-patch"})) {
+                RevealPath(*update);
             } else {
-                Common::FS::PathToQString(open_update_path, m_games[itemID].path);
-                open_update_path += "-patch";
-                if (std::filesystem::exists(Common::FS::PathFromQString(open_update_path))) {
-                    QDesktopServices::openUrl(QUrl::fromLocalFile(open_update_path));
-                } else {
-                    QMessageBox::critical(nullptr, tr("Error"),
-                                          QString(tr("This game has no update folder to open!")));
-                }
+                QMessageBox::critical(nullptr, tr("Error"),
+                                      QString(tr("This game has no update folder to open!")));
             }
         }
 
@@ -505,39 +537,21 @@ public:
         }
 
         if (selected == openModsFolder) {
-            QString modsPath;
-            Common::FS::PathToQString(modsPath, m_games[itemID].path);
-            modsPath += "-MODS";
-            if (std::filesystem::exists(Common::FS::PathFromQString(modsPath))) {
-                QDesktopServices::openUrl(QUrl::fromLocalFile(modsPath));
+            if (const auto mods = FindOverlay(m_games[itemID].path, {"-mods", "-MODS", "-Mods"})) {
+                RevealPath(*mods);
             } else {
-                Common::FS::PathToQString(modsPath, m_games[itemID].path);
-                modsPath += "-MODS";
-                if (std::filesystem::exists(Common::FS::PathFromQString(modsPath))) {
-                    QDesktopServices::openUrl(QUrl::fromLocalFile(modsPath));
-                } else {
-                    QMessageBox::critical(nullptr, tr("Error"),
-                                          QString(tr("This game has no update folder to open!")));
-                }
+                QMessageBox::critical(nullptr, tr("Error"),
+                                      QString(tr("This game has no mods folder to open!")));
             }
         }
 
         if (selected == &openSfoViewer) {
             PSF psf;
             QString gameName = QString::fromStdString(m_games[itemID].name);
-            std::filesystem::path game_folder_path = m_games[itemID].path;
-            std::filesystem::path game_update_path = game_folder_path;
-            game_update_path += "-UPDATE";
-            if (std::filesystem::exists(game_update_path)) {
-                game_folder_path = game_update_path;
-            } else {
-                game_update_path = game_folder_path;
-                game_update_path += "-patch";
-                if (std::filesystem::exists(game_update_path)) {
-                    game_folder_path = game_update_path;
-                }
-            }
-            if (psf.Open(game_folder_path / "sce_sys" / "param.sfo")) {
+            const auto game_root = UpdatedGameRoot(m_games[itemID].path);
+            const auto sfo_path = Core::FileSys::ResolveGameFilePath(game_root, "sce_sys/param.sfo")
+                                      .value_or(game_root / "sce_sys" / "param.sfo");
+            if (psf.Open(sfo_path)) {
                 int rows = psf.GetEntries().size();
                 QTableWidget* tableWidget = new QTableWidget(rows, 2);
                 tableWidget->setAttribute(Qt::WA_DeleteOnClose);
@@ -638,18 +652,8 @@ public:
         if (selected == &openTrophyViewer) {
             QString trophyPath, gameTrpPath;
             Common::FS::PathToQString(trophyPath, m_games[itemID].serial);
-            Common::FS::PathToQString(gameTrpPath, m_games[itemID].path);
-            auto game_update_path = Common::FS::PathFromQString(gameTrpPath);
-            game_update_path += "-UPDATE";
-            if (std::filesystem::exists(game_update_path)) {
-                Common::FS::PathToQString(gameTrpPath, game_update_path);
-            } else {
-                game_update_path = Common::FS::PathFromQString(gameTrpPath);
-                game_update_path += "-patch";
-                if (std::filesystem::exists(game_update_path)) {
-                    Common::FS::PathToQString(gameTrpPath, game_update_path);
-                }
-            }
+            Common::FS::PathToQString(gameTrpPath,
+                                      TrophyGameRoot(UpdatedGameRoot(m_games[itemID].path)));
 
             // Array with all games and their trophy information
             QVector<TrophyGameInfo> allTrophyGames;
@@ -657,19 +661,8 @@ public:
                 TrophyGameInfo gameInfo;
                 gameInfo.name = QString::fromStdString(game.name);
                 Common::FS::PathToQString(gameInfo.trophyPath, game.serial);
-                Common::FS::PathToQString(gameInfo.gameTrpPath, game.path);
-
-                auto update_path = Common::FS::PathFromQString(gameInfo.gameTrpPath);
-                update_path += "-UPDATE";
-                if (std::filesystem::exists(update_path)) {
-                    Common::FS::PathToQString(gameInfo.gameTrpPath, update_path);
-                } else {
-                    update_path = Common::FS::PathFromQString(gameInfo.gameTrpPath);
-                    update_path += "-patch";
-                    if (std::filesystem::exists(update_path)) {
-                        Common::FS::PathToQString(gameInfo.gameTrpPath, update_path);
-                    }
-                }
+                Common::FS::PathToQString(gameInfo.gameTrpPath,
+                                          TrophyGameRoot(UpdatedGameRoot(game.path)));
 
                 allTrophyGames.append(gameInfo);
             }
@@ -822,10 +815,10 @@ public:
             QString folder_path, game_update_path, dlc_path, save_data_path, trophy_data_path,
                 shader_cache_zip_path, shader_cache_dir_path;
             Common::FS::PathToQString(folder_path, m_games[itemID].path);
-            game_update_path = folder_path + "-UPDATE";
-            if (!std::filesystem::exists(Common::FS::PathFromQString(game_update_path))) {
-                game_update_path = folder_path + "-patch";
-            }
+            Common::FS::PathToQString(
+                game_update_path,
+                FindOverlay(m_games[itemID].path, {"-UPDATE", "-patch"})
+                    .value_or(Core::FileSys::OverlayPath(m_games[itemID].path, "-UPDATE")));
             Common::FS::PathToQString(
                 dlc_path, Config::getAddonDirectory() /
                               Common::FS::PathFromQString(folder_path).parent_path().filename());
