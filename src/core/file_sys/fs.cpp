@@ -15,6 +15,28 @@
 
 namespace Core::FileSys {
 
+// Iterates a pre-collected entry list produced by merging the backend stack.
+class MergedDirectory final : public IDirectory {
+public:
+    explicit MergedDirectory(std::vector<DirEntry> entries) : entries{std::move(entries)} {}
+
+    bool Next(DirEntry& out) override {
+        if (index >= entries.size()) {
+            return false;
+        }
+        out = entries[index++];
+        return true;
+    }
+
+    void Rewind() override {
+        index = 0;
+    }
+
+private:
+    std::vector<DirEntry> entries;
+    size_t index{0};
+};
+
 bool MntPoints::ignore_game_patches = false;
 bool MntPoints::enable_mods = true;
 
@@ -70,6 +92,20 @@ void MntPoints::Mount(const std::filesystem::path& host_folder, const std::strin
                       bool read_only) {
     std::scoped_lock lock{m_mutex};
     const auto guest_folder_sanitized = RemoveTrailingSlashes(guest_folder);
+    auto it = std::find_if(m_mnt_pairs.begin(), m_mnt_pairs.end(), [&](const MntPair& pair) {
+        return pair.mount == guest_folder_sanitized;
+    });
+    if (it != m_mnt_pairs.end()) {
+        if (it->host_path == host_folder && it->read_only == read_only) {
+            LOG_DEBUG(Kernel_Fs, "Mount point {} already mounted to {}, skipping",
+                      guest_folder_sanitized, host_folder.string());
+            return;
+        }
+        LOG_INFO(Kernel_Fs, "Replacing mount point {} (old: {}, new: {})", guest_folder_sanitized,
+                 it->host_path.string(), host_folder.string());
+        m_mnt_pairs.erase(it);
+    }
+
     // Build the backend stack for this mount.
     std::vector<std::shared_ptr<IBackend>> stack;
     const bool eligible_for_overlays =
@@ -165,15 +201,18 @@ void MntPoints::MountMods(const std::vector<std::filesystem::path>& mod_folders)
 
 std::filesystem::path MntPoints::GetHostPath(std::string_view path, bool* is_read_only,
                                              bool force_base_path) {
-    std::string corrected_path(path);
-    size_t pos = corrected_path.find("//");
-    while (pos != std::string::npos) {
-        corrected_path.replace(pos, 2, "/");
-        pos = corrected_path.find("//", pos + 1);
-    }
-
-    if (path.length() > 255)
+    const auto sanitized = SanitizeGuestPath(path);
+    if (!sanitized) {
         return "";
+    }
+    const std::string& corrected_path = *sanitized;
+
+    if (corrected_path == "/") {
+        if (is_read_only) {
+            *is_read_only = true;
+        }
+        return "/";
+    }
 
     const auto* mount = GetMount(corrected_path);
     if (!mount) {
@@ -353,18 +392,19 @@ std::filesystem::path MntPoints::ConstructOverlayPath(const MntPair& mount,
     }
 }
 
-// Normalize a guest path
-std::optional<std::string> SanitizeGuestPath(std::string_view path) {
-    if (path.length() > 255) {
+// Normalize a guest path. Resolves redundant slashes (e.g. Turok2 double slashes like
+// /app0//game.kpf) and directory traversal (e.g. /app0/../savedata0/) per POSIX pathname resolution
+// standards.
+std::optional<std::string> MntPoints::SanitizeGuestPath(std::string_view path) {
+    if (path.empty() || path.length() > 255) {
         return std::nullopt;
     }
-    std::string corrected(path);
-    size_t pos = corrected.find("//");
-    while (pos != std::string::npos) {
-        corrected.replace(pos, 2, "/");
-        pos = corrected.find("//", pos + 1);
+    std::filesystem::path p(path);
+    std::string normalized = p.lexically_normal().generic_string();
+    if (normalized.length() > 255) {
+        return std::nullopt;
     }
-    return corrected;
+    return normalized;
 }
 
 // Strip the mount prefix from a corrected guest path
@@ -583,19 +623,55 @@ std::unique_ptr<IDirectory> MntPoints::OpenDir(std::string_view guest_path) {
     if (!corrected) {
         return nullptr;
     }
+    if (*corrected == "/") {
+        std::scoped_lock lock{m_mutex};
+        std::vector<DirEntry> entries;
+        std::unordered_set<std::string> seen;
+        for (const auto& mount : m_mnt_pairs) {
+            std::string name = mount.mount;
+            if (name.starts_with("/")) {
+                name = name.substr(1);
+            }
+            if (!name.empty() && seen.insert(name).second) {
+                entries.push_back(DirEntry{
+                    .name = std::move(name),
+                    .is_directory = true,
+                });
+            }
+        }
+        return std::make_unique<MergedDirectory>(std::move(entries));
+    }
     const auto mount = GetMount(*corrected);
     if (!mount || mount->backends.empty()) {
         return nullptr;
     }
     const auto rel = RelativeToMount(*corrected, *mount);
     const std::string rel_copy{rel};
-
+    std::vector<DirEntry> entries;
+    std::unordered_set<std::string> seen;
+    bool found = false;
     for (const auto& backend : mount->backends) {
-        if (backend->Exists(rel) && backend->IsDirectory(rel)) {
-            return backend->OpenDir(rel_copy);
+        if (!backend->Exists(rel) || !backend->IsDirectory(rel)) {
+            continue;
+        }
+        found = true;
+        auto dir = backend->OpenDir(rel_copy);
+        if (!dir) {
+            continue;
+        }
+        DirEntry entry;
+        while (dir->Next(entry)) {
+            const auto key = NeedsCaseInsensitiveSearch ? Common::ToLower(entry.name) : entry.name;
+            if (!seen.insert(key).second) {
+                continue;
+            }
+            entries.push_back(entry);
         }
     }
-    return nullptr;
+    if (!found) {
+        return nullptr;
+    }
+    return std::make_unique<MergedDirectory>(std::move(entries));
 }
 
 std::optional<std::vector<u8>> MntPoints::ReadFile(std::string_view guest_path) {

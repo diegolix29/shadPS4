@@ -13,7 +13,6 @@
 #include "common/io_file.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
-#include "common/zar_fs.h"
 #include "core/devtools/layer.h"
 #include "core/emulator_settings.h"
 #include "core/file_format/psf.h"
@@ -316,19 +315,19 @@ void SetGameIcons(std::vector<Game>& games) {
 }
 
 std::filesystem::path UpdateChecker(const std::string sceItem, std::filesystem::path game_folder) {
-    std::filesystem::path outputPath;
-    const auto update_folder = Core::FileSys::OverlayPath(game_folder, "-UPDATE");
-    const auto patch_folder = Core::FileSys::OverlayPath(game_folder, "-patch");
-
-    if (std::filesystem::exists(update_folder / "sce_sys" / sceItem)) {
-        outputPath = update_folder / "sce_sys" / sceItem;
-    } else if (std::filesystem::exists(patch_folder / "sce_sys" / sceItem)) {
-        outputPath = patch_folder / "sce_sys" / sceItem;
-    } else {
-        outputPath = game_folder / "sce_sys" / sceItem;
+    const std::string rel_path = "sce_sys/" + sceItem;
+    for (const auto suffix : {"-UPDATE", "-patch"}) {
+        const auto overlay =
+            Core::FileSys::ResolveGameRoot(Core::FileSys::OverlayPath(game_folder, suffix));
+        if (!overlay) {
+            continue;
+        }
+        if (auto path = Core::FileSys::ResolveGameFilePath(*overlay, rel_path)) {
+            return *path;
+        }
     }
-
-    return outputPath;
+    return Core::FileSys::ResolveGameFilePath(game_folder, rel_path)
+        .value_or(game_folder / "sce_sys" / sceItem);
 }
 
 void DestroyGameTextures() {
@@ -353,13 +352,13 @@ void GetGameInfo(std::vector<Game>& games, bool AddGlobalSettings, SDL_Texture* 
     const auto gameDirs = Config::getGameDirectories();
     const auto gameDirsEnabled = Config::getGameDirectoriesEnabled();
     for (size_t i = 0; i < gameDirs.size() && i < gameDirsEnabled.size(); i++) {
-        if (gameDirsEnabled[i] && Common::FS::Zar::Exists(gameDirs[i])) {
+        if (gameDirsEnabled[i] && std::filesystem::exists(gameDirs[i])) {
             for (const auto& entry : std::filesystem::directory_iterator(gameDirs[i])) {
-                const auto entry_name = entry.path().filename().string();
-                const bool is_zar =
-                    entry.is_regular_file() && Common::FS::Zar::IsZarArchive(entry.path());
+                const bool is_zar = Core::FileSys::IsZArchiveFile(entry.path());
+                const auto entry_name =
+                    Core::FileSys::StripZArchiveExtension(entry.path()).filename().string();
                 if (entry_name.ends_with("-UPDATE") || entry_name.ends_with("-patch") ||
-                    (!entry.is_directory() && !is_zar)) {
+                    entry_name.ends_with("-mods") || (!entry.is_directory() && !is_zar)) {
                     continue;
                 }
 

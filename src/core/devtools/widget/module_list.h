@@ -11,8 +11,9 @@
 #include "common/config.h"
 #include "common/elf_info.h"
 #include "common/path_util.h"
-#include "common/zar_fs.h"
+#include "common/singleton.h"
 #include "core/emulator_settings.h"
+#include "core/file_sys/fs.h"
 
 namespace Core::Devtools::Widget {
 
@@ -37,13 +38,8 @@ public:
     }
 
     static bool IsSystemModule(const std::string& name) {
-        const auto game_modules_path = Common::ElfInfo::Instance().GetGameFolder() / "sce_module";
-        const auto prx_path = game_modules_path / name;
-
-        if (!Common::FS::Zar::Exists(prx_path)) {
-            return true;
-        }
-        return false;
+        auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+        return !mnt->Exists("/app0/sce_module/" + name);
     }
 
     static void AddModule(const std::string& name, std::filesystem::path path) {

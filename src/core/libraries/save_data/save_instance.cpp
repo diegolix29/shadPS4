@@ -9,7 +9,6 @@
 #include "common/config.h"
 #include "common/path_util.h"
 #include "common/singleton.h"
-#include "common/zar_fs.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
 #include "save_backup.h"

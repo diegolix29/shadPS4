@@ -30,7 +30,6 @@
 #include "common/scm_rev.h"
 #include "common/singleton.h"
 #include "common/string_util.h"
-#include "common/zar_fs.h"
 #include "core/debug_state.h"
 #include "core/debugger.h"
 #include "core/devtools/widget/module_list.h"
@@ -243,6 +242,44 @@ static std::map<s32, std::string> ExtractTrophies(const std::filesystem::path& n
     return trophy_index_map;
 }
 
+// Archive-backed games have no host path for their files, so code that needs real files reads
+// them from a copy made through the mount (which also honours update overlays).
+static std::filesystem::path MaterializeGuestPath(Core::FileSys::MntPoints* mnt,
+                                                  const std::string& guest_path,
+                                                  const std::filesystem::path& host_root) {
+    std::error_code ec;
+    const auto host_path = mnt->GetHostPath(guest_path);
+    if (!host_path.empty() && std::filesystem::exists(host_path, ec)) {
+        return host_path;
+    }
+    if (!mnt->Exists(guest_path)) {
+        return host_path;
+    }
+    const auto dest = host_root / guest_path.substr(1);
+    if (mnt->IsDirectory(guest_path)) {
+        std::filesystem::create_directories(dest, ec);
+        if (auto dir = mnt->OpenDir(guest_path)) {
+            Core::FileSys::DirEntry entry;
+            while (dir->Next(entry)) {
+                if (entry.name == "." || entry.name == "..") {
+                    continue;
+                }
+                MaterializeGuestPath(mnt, guest_path + "/" + entry.name, host_root);
+            }
+        }
+        return dest;
+    }
+    const auto data = mnt->ReadFile(guest_path);
+    if (!data) {
+        return host_path;
+    }
+    std::filesystem::create_directories(dest.parent_path(), ec);
+    std::ofstream out(dest, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(data->data()),
+              static_cast<std::streamsize>(data->size()));
+    return out.good() ? dest : host_path;
+}
+
 static std::vector<std::filesystem::path> GetActiveModFolders(const std::string& serial) {
     const auto mods_root = Common::FS::GetUserPath(Common::FS::PathType::ModsFolder) / serial;
     const auto active_dir = mods_root / "Active";
@@ -287,7 +324,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         Debugger::WaitForDebuggerAttach();
     }
 
-    if (std::filesystem::is_directory(file) || Common::FS::Zar::IsZarArchive(file)) {
+    if (std::filesystem::is_directory(file)) {
         file /= "eboot.bin";
     }
 
@@ -440,8 +477,12 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
 
     game_info.game_folder = game_folder;
-    std::filesystem::path npbindPath = mnt->GetHostPath("/app0/sce_sys/npbind.dat");
-    std::filesystem::path trophyDir = mnt->GetHostPath("/app0/sce_sys/trophy");
+    const auto archive_files_root =
+        Common::FS::GetUserPath(Common::FS::PathType::CacheDir) / "zar_meta" / id;
+    std::filesystem::path npbindPath =
+        MaterializeGuestPath(mnt, "/app0/sce_sys/npbind.dat", archive_files_root);
+    std::filesystem::path trophyDir =
+        MaterializeGuestPath(mnt, "/app0/sce_sys/trophy", archive_files_root);
     Config::load(Common::FS::GetUserPath(Common::FS::PathType::CustomConfigs) / (id + ".toml"),
                  true);
 
@@ -547,7 +588,10 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
             Common::FS::GetUserPath(Common::FS::PathType::MetaDataDir) / id / "TrophyFiles";
         if (!std::filesystem::exists(legacyTrophyDir)) {
             TRP trp;
-            if (!trp.Extract(game_folder, id)) {
+            const auto trophy_game_root = Core::FileSys::IsZArchiveFile(game_folder)
+                                              ? trophyDir.parent_path().parent_path()
+                                              : game_folder;
+            if (!trp.Extract(trophy_game_root, id)) {
                 LOG_ERROR(Loader, "Couldn't extract trophies");
             }
         }
@@ -596,9 +640,6 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         std::filesystem::create_directory(mount_data_dir);
     }
     mnt->Mount(mount_data_dir, "/data");
-
-    // Remove stale files extracted from ZArchives on previous runs.
-    Common::FS::Zar::CleanupSpillFiles();
 
     // Mounting temp folders
     const auto& mount_temp_dir = Common::FS::GetUserPath(Common::FS::PathType::TempDataDir) / id;

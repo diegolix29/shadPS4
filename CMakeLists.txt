@@ -944,8 +944,6 @@ set(COMMON src/common/logging/backend.cpp
            src/common/string_util.h
            src/common/thread.cpp
            src/common/thread.h
-           src/common/zar_fs.cpp
-           src/common/zar_fs.h
            src/common/types.h
            src/common/uint128.h
            src/common/unique_function.h

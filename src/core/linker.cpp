@@ -13,7 +13,6 @@
 #include "common/singleton.h"
 #include "common/string_util.h"
 #include "common/thread.h"
-#include "common/zar_fs.h"
 
 #include "core/aerolib/aerolib.h"
 #include "core/aerolib/stubs.h"

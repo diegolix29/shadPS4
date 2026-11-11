@@ -14,6 +14,7 @@
 #include <QString>
 #include "common/path_util.h"
 #include "compatibility_info.h"
+#include "core/file_sys/ifile.h"
 
 struct GameInfo {
     std::filesystem::path path;      // root path of game directory
@@ -116,6 +117,9 @@ public:
         }
 
         // Cache is invalid or does not exist; calculate size
+        if (Core::FileSys::IsZArchiveFile(game.path)) {
+            total = static_cast<qint64>(Core::FileSys::GetGameRootSize(game.path));
+        }
         while (it.hasNext()) {
             it.next();
             total += it.fileInfo().size();

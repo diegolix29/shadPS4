@@ -93,20 +93,18 @@ GameInfoClass::LoadedGames GameInfoClass::LoadFromDisk(
         ScanZarFiles(installDir, zarFilePaths);
     }
 
+    // Archived games are listed like unpacked ones.
+    filePaths.append(zarFilePaths);
+
     LoadedGames loaded;
     loaded.games =
         QtConcurrent::blockingMapped<QVector<GameInfo>>(filePaths, [](const QString& path) {
-            return readGameInfo(Common::FS::PathFromQString(path));
-        });
-    loaded.zar_games =
-        QtConcurrent::blockingMapped<QVector<GameInfo>>(zarFilePaths, [](const QString& path) {
             return readGameInfo(Common::FS::PathFromQString(path));
         });
 
     QtConcurrent::blockingMap(loaded.games, &GameListUtils::GetFolderSize);
 
     std::sort(loaded.games.begin(), loaded.games.end(), GameInfoClass::CompareStrings);
-    std::sort(loaded.zar_games.begin(), loaded.zar_games.end(), GameInfoClass::CompareStrings);
     return loaded;
 }
 

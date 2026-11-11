@@ -378,8 +378,7 @@ int main(int argc, char* argv[]) {
 
             for (const auto& suffix : modSuffixes) {
                 auto auto_mods_folder = parent / (game_folder_name + suffix);
-                if (Common::FS::Zar::Exists(auto_mods_folder) &&
-                    std::filesystem::is_directory(auto_mods_folder)) {
+                if (std::filesystem::is_directory(auto_mods_folder)) {
                     modsFolder = auto_mods_folder;
                     Core::FileSys::MntPoints::enable_mods = true;
                     std::cout << "Auto-detected mods folder: " << auto_mods_folder << "\n";
