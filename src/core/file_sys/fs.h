@@ -81,6 +81,7 @@ public:
 
     using IterateDirectoryCallback =
         std::function<void(const std::filesystem::path& host_path, bool is_file)>;
+    std::vector<std::string> CollectChildMountSegments(std::string_view dir);
     void IterateDirectory(std::string_view guest_directory,
                           const IterateDirectoryCallback& callback);
 
@@ -139,6 +140,7 @@ public:
     }
 
 private:
+    std::vector<std::string> CollectChildMountSegments(std::string_view dir);
     std::vector<MntPair> m_mnt_pairs;
     std::vector<std::filesystem::path> m_mod_folders;
     std::vector<std::filesystem::path> path_parts;

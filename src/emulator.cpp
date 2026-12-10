@@ -50,6 +50,8 @@
 #include "core/libraries/libpng/pngenc.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/ngs2/ngs2.h"
+#include "core/libraries/network/http_host_overrides.h"
+#include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_trophy.h"
 #include "core/libraries/rtc/rtc.h"
 #include "core/libraries/save_data/save_backup.h"
@@ -726,6 +728,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
             rpc->setStatusPlaying(game_info.title, id);
         }
 #endif
+
+        Libraries::Http::SetHostOverridesTitleId(id);
 
         if (!id.empty()) {
             start_time = std::chrono::steady_clock::now();

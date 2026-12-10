@@ -97,6 +97,7 @@ enum class LogClass : u8 {
     Lib_Ajm,                 ///< The LibSceAjm implementation.
     Lib_ErrorDialog,         ///< The LibSceErrorDialog implementation.
     Lib_ImeDialog,           ///< The LibSceImeDialog implementation.
+    Lib_Audiodec,            ///< The LibSceAudiodec implementation.
     Lib_AvPlayer,            ///< The LibSceAvPlayer implementation.
     Lib_Ngs2,                ///< The LibSceNgs2 implementation.
     Lib_Audio3d,             ///< The LibSceAudio3d implementation.
