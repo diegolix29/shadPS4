@@ -44,6 +44,12 @@ main{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;p
 .tabs{display:flex;gap:4px;padding:8px 8px 0;border-bottom:1px solid var(--line);flex-wrap:wrap;align-items:end}
 .tab{background:none;border:1px solid transparent;border-bottom:0;border-radius:8px 8px 0 0;padding:8px 14px;cursor:pointer;color:var(--dim)}
 .tab[aria-selected=true]{background:var(--panel2);border-color:var(--line);color:var(--ink)}
+.tab .x{margin-left:8px;color:var(--dim);padding:0 2px}
+.tab .x:hover{color:var(--err)}
+#tabList{display:flex;gap:4px;flex-wrap:wrap;align-items:end}
+.chbar{display:flex;flex-wrap:wrap;gap:8px 14px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px;color:var(--dim)}
+.chbar label{display:flex;align-items:center;gap:6px}
+.chbar select,.tabs select{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:4px 8px;min-height:34px;color:var(--ink)}
 .tabs select{margin:0 0 6px auto;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:36px}
 .code{position:relative;flex:1;display:flex;overflow:hidden;background:#0f1218;font:14px/1.55 'JetBrains Mono',monospace}
 .gutter{padding:12px 8px 12px 12px;text-align:right;color:#56606d;user-select:none;white-space:pre;overflow:hidden;min-width:3.2em}
@@ -108,16 +114,17 @@ textarea.src{flex:1;resize:none;border:0;background:transparent;padding:12px;whi
       <h2 style="margin-top:18px">Layers <span style="color:var(--dim);font-weight:400;font-size:14px">painted top to bottom, first is the back</span></h2>
       <div id="layers"></div>
       <div class="add" id="addBar"></div>
-      <p class="note">The shader gets iTime, iResolution, iMouse, iDate, iFrame, iChannel0 (the selected game's background art), iAccent (theme accent) and iSelection (selected game index).</p>
+      <p class="note">Shaders work like Shadertoy: Common, Buffer A to D and Image tabs, and each pass picks what its iChannel0-3 read (a buffer, the selected game's art, or nothing). A buffer reading itself gets its previous frame. Extra inputs: iAccent (theme accent) and iSelection (selected game index).</p>
     </section>
   </div>
   <div class="col right">
     <section class="card ed">
       <div class="tabs" role="tablist">
-        <button class="tab" role="tab" aria-selected="true" id="tabShader">Shader</button>
-        <button class="tab" role="tab" aria-selected="false" id="tabXml">theme.xml</button>
-        <select id="preset" aria-label="Load a preset shader"></select>
+        <div id="tabList"></div>
+        <select id="addPass" aria-label="Add a pass"></select>
+        <select id="preset" aria-label="Load a preset shader" style="margin-left:6px"></select>
       </div>
+      <div class="chbar" id="chbar"></div>
       <div class="code">
         <div class="gutter" id="gutter"></div>
         <textarea class="src" id="src" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Shader code"></textarea>
@@ -214,6 +221,33 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 }`
 };
 
+const MULTI_PRESETS = {
+  'Feedback trails (Buffer A)': {
+    common: '',
+    buffers: [{ id: 'A', ch: ['A', 'none', 'none', 'none'], code: `// Buffer A reads its own previous frame (iChannel0 = A) and paints orbs on top, leaving trails
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution.xy;
+    vec2 p = (fragCoord - 0.5 * iResolution.xy) / iResolution.y;
+    vec2 drift = vec2(sin(uv.y * 6.0 + iTime), cos(uv.x * 6.0 + iTime)) * 0.0015;
+    vec3 col = texture(iChannel0, uv + drift).rgb * 0.965;
+    for (int i = 0; i < 5; i++) {
+        float fi = float(i);
+        vec2 c = 0.45 * vec2(sin(iTime * (0.5 + 0.13 * fi) + fi * 2.1), cos(iTime * (0.37 + 0.11 * fi) + fi));
+        float d = length(p - c);
+        col += mix(iAccent, vec3(1.0, 0.4, 0.8), fi / 4.0) * 0.004 / (d * d + 0.002);
+    }
+    if (iFrame == 0) col = vec3(0.0);
+    fragColor = vec4(min(col, vec3(4.0)), 1.0);
+}` }],
+    image: { ch: ['A', 'none', 'none', 'none'], code: `// Image shows Buffer A with a soft tone map
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec3 col = texture(iChannel0, fragCoord / iResolution.xy).rgb;
+    col = col / (1.0 + col);
+    fragColor = vec4(pow(col, vec3(0.85)), 1.0);
+}` }
+  }
+};
+
 const SCHEMA = {
   shader: [['scale', 'range', 0.5, 0.1, 1, 0.05]],
   gradient: [['from', 'color', '#0a1030'], ['to', 'color', '#1e3a6e'], ['angle', 'range', 70, 0, 360, 1]],
@@ -232,17 +266,23 @@ function makeLayer(type) {
 }
 
 let layers = [makeLayer('shader'), makeLayer('particles'), makeLayer('vignette')];
-let code = PRESETS['Aurora ribbons'];
+const PASS_IDS = ['A', 'B', 'C', 'D'];
+const CH_OPTIONS = ['none', 'gameart', 'A', 'B', 'C', 'D'];
+const NO_CH = ['none', 'none', 'none', 'none'];
+const IMAGE_CH = ['gameart', 'none', 'none', 'none'];
+let shader = { hasCommon: false, common: '', image: { code: PRESETS['Aurora ribbons'], ch: [...IMAGE_CH] }, buffers: [] };
+const removed = {};
 const images = {};
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem('shelf-gen-v1') || 'null'); } catch { return null; } })();
 if (saved) {
-  code = saved.code || code;
+  if (saved.shader && saved.shader.image) shader = saved.shader;
+  else if (saved.code) shader.image.code = saved.code;
   layers = (saved.layers || layers).filter(l => SCHEMA[l.type] && l.type !== 'image');
   for (const id of ['tName', 'tAuthor', 'tVersion', 'cAccent', 'cText', 'cSub', 'cPanel', 'aPanel']) if (saved[id] != null) $('#' + id).value = saved[id];
 }
 function persist() {
-  const data = { code, layers: layers.map(({ parts, ...l }) => l) };
+  const data = { shader, layers: layers.map(({ parts, ...l }) => l) };
   for (const id of ['tName', 'tAuthor', 'tVersion', 'cAccent', 'cText', 'cSub', 'cPanel', 'aPanel']) data[id] = $('#' + id).value;
   try { localStorage.setItem('shelf-gen-v1', JSON.stringify(data)); } catch {}
 }
@@ -254,6 +294,7 @@ function toast(msg) { toastEl.textContent = msg; toastEl.classList.add('on'); cl
 /* ---------- WebGL shader ---------- */
 const glc = $('#gl');
 const gl = glc.getContext('webgl2', { preserveDrawingBuffer: true, premultipliedAlpha: false });
+const floatBuffers = !!(gl && gl.getExtension('EXT_color_buffer_float'));
 const HEADER = `#version 300 es
 precision highp float;
 precision highp int;
@@ -264,6 +305,8 @@ uniform float iFrameRate;
 uniform int iFrame;
 uniform vec4 iMouse;
 uniform vec4 iDate;
+uniform float iSampleRate;
+uniform float iChannelTime[4];
 uniform vec3 iChannelResolution[4];
 uniform sampler2D iChannel0;
 uniform sampler2D iChannel1;
@@ -272,49 +315,69 @@ uniform sampler2D iChannel3;
 uniform vec3 iAccent;
 uniform float iSelection;
 out vec4 shelf_FragColor;
-#line 1
 `;
-const FOOTER = `
+const IMAGE_FOOTER = `
 void main() {
     vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
     mainImage(color, gl_FragCoord.xy);
     shelf_FragColor = vec4(color.rgb, 1.0);
+}`;
+const BUFFER_FOOTER = `
+void main() {
+    vec4 color = vec4(0.0);
+    mainImage(color, gl_FragCoord.xy);
+    shelf_FragColor = color;
 }`;
 const VERT = `#version 300 es
 void main() {
     vec2 pos = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
     gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
 }`;
-let program = null, badLines = new Set();
+let progs = {}, errors = {}, badLines = new Set();
 let artTex = null, blankTex = null, artW = 1, artH = 1;
+let fbo = null, bufTex = {}, bufKey = '', shaderFrame = 0, rendered = false;
 
 function compileShader(type, src) {
-  const s = gl.createShader(type);
-  gl.shaderSource(s, src);
-  gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const log = gl.getShaderInfoLog(s); gl.deleteShader(s); throw new Error(log); }
-  return s;
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) { const log = gl.getShaderInfoLog(sh); gl.deleteShader(sh); throw new Error(log); }
+  return sh;
 }
+function linkPass(code, isBuffer) {
+  const common = shader.hasCommon && shader.common.trim() ? '#line 1\n' + shader.common + '\n' : '';
+  const v = compileShader(gl.VERTEX_SHADER, VERT);
+  let f;
+  try { f = compileShader(gl.FRAGMENT_SHADER, HEADER + common + '#line 1\n' + code + (isBuffer ? BUFFER_FOOTER : IMAGE_FOOTER)); }
+  catch (e) { gl.deleteShader(v); throw e; }
+  const p = gl.createProgram();
+  gl.attachShader(p, v); gl.attachShader(p, f); gl.linkProgram(p);
+  gl.deleteShader(v); gl.deleteShader(f);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { const log = gl.getProgramInfoLog(p); gl.deleteProgram(p); throw new Error(log); }
+  return p;
+}
+const passLabel = id => id === 'image' ? 'Image' : id === 'common' ? 'Common' : 'Buffer ' + id;
 function buildProgram() {
   const log = $('#log');
   if (!gl) { log.textContent = 'WebGL2 is not available in this browser, so the shader preview is off.'; log.classList.add('bad'); return; }
-  try {
-    const v = compileShader(gl.VERTEX_SHADER, VERT);
-    const f = compileShader(gl.FRAGMENT_SHADER, HEADER + code + FOOTER);
-    const p = gl.createProgram();
-    gl.attachShader(p, v); gl.attachShader(p, f); gl.linkProgram(p);
-    gl.deleteShader(v); gl.deleteShader(f);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    if (program) gl.deleteProgram(program);
-    program = p; badLines = new Set();
-    log.textContent = 'Compiled. Same code runs in the emulator (GLSL 3.30 / ES 3.00).';
-    log.classList.remove('bad');
-  } catch (e) {
-    const text = String(e.message || e).trim();
-    badLines = new Set([...text.matchAll(/ERROR:\s*\d+:(\d+)/g)].map(m => +m[1]));
-    log.textContent = text.replace(/\0/g, '');
-    log.classList.add('bad');
+  const next = {};
+  errors = {};
+  for (const [id, code, isBuffer] of [...shader.buffers.map(b => [b.id, b.code, true]), ['image', shader.image.code, false]]) {
+    try { next[id] = linkPass(code, isBuffer); } catch (e) { errors[id] = String(e.message || e).replace(/\0/g, '').trim(); }
   }
+  if (Object.keys(errors).length) {
+    for (const p of Object.values(next)) gl.deleteProgram(p);
+    log.textContent = Object.entries(errors).map(([id, t]) => passLabel(id) + ':\n' + t).join('\n\n');
+    log.classList.add('bad');
+  } else {
+    for (const p of Object.values(progs)) gl.deleteProgram(p);
+    progs = next; rendered = false;
+    const n = shader.buffers.length;
+    log.textContent = `Compiled ${n ? n + ' buffer' + (n > 1 ? 's' : '') + ' + Image' : 'Image'}. Same code runs in the emulator (GLSL 3.30 / ES 3.00).` + (n && !floatBuffers ? ' Buffers are 8-bit here; the emulator uses 16-bit float when it can.' : '');
+    log.classList.remove('bad');
+  }
+  const err = errors[tab] || '';
+  badLines = new Set([...err.matchAll(/ERROR:\s*\d+:(\d+)/g)].map(m => +m[1]));
   renderGutter();
 }
 function makeTex(source) {
@@ -357,52 +420,97 @@ $('#artFile').addEventListener('change', e => {
 });
 
 /* ---------- editor ---------- */
-const src = $('#src'), gutter = $('#gutter');
-let tab = 'shader';
+const src = $('#src'), gutter = $('#gutter'), tabList = $('#tabList'), addPass = $('#addPass'), chbar = $('#chbar');
+let tab = 'image';
+const passOf = id => id === 'image' ? shader.image : shader.buffers.find(b => b.id === id);
+function tabCode(id) { return id === 'common' ? shader.common : id === 'xml' ? buildXml() : (passOf(id)?.code ?? ''); }
 function renderGutter() {
-  const n = (tab === 'shader' ? code : src.value).split('\n').length;
+  const n = src.value.split('\n').length;
   let out = '';
-  for (let i = 1; i <= n; i++) out += (badLines.has(i) && tab === 'shader' ? `<span class="bad">${i}</span>` : i) + '\n';
+  for (let i = 1; i <= n; i++) out += (badLines.has(i) ? `<span class="bad">${i}</span>` : i) + '\n';
   gutter.innerHTML = out;
 }
+function renderTabs() {
+  const items = [];
+  if (shader.hasCommon) items.push(['common', true]);
+  for (const b of shader.buffers) items.push([b.id, true]);
+  items.push(['image', false], ['xml', false]);
+  tabList.innerHTML = items.map(([id, closable]) => `<button class="tab" role="tab" data-tab="${id}" aria-selected="${tab === id}">${id === 'xml' ? 'theme.xml' : passLabel(id)}${closable ? `<span class="x" data-close="${id}" role="button" aria-label="Remove ${passLabel(id)}">&#10005;</span>` : ''}</button>`).join('');
+  const missing = [...(shader.hasCommon ? [] : ['common']), ...PASS_IDS.filter(id => !shader.buffers.some(b => b.id === id))];
+  addPass.innerHTML = '<option value="">+ Add pass</option>' + missing.map(id => `<option value="${id}">${passLabel(id)}</option>`).join('');
+  addPass.hidden = !missing.length;
+  const pass = passOf(tab);
+  chbar.hidden = !pass;
+  if (pass) chbar.innerHTML = pass.ch.map((c, i) => `<label>iChannel${i}<select data-ch="${i}">${CH_OPTIONS.map(o => `<option value="${o}" ${o === c ? 'selected' : ''}>${o === 'gameart' ? 'Game art' : o === 'none' ? 'None' : 'Buffer ' + o}</option>`).join('')}</select></label>`).join('');
+}
+function setTab(t) {
+  tab = t;
+  src.readOnly = t === 'xml';
+  src.value = tabCode(t);
+  const err = errors[t] || '';
+  badLines = new Set([...err.matchAll(/ERROR:\s*\d+:(\d+)/g)].map(m => +m[1]));
+  renderTabs(); renderGutter();
+}
+tabList.addEventListener('click', e => {
+  const close = e.target.closest('[data-close]')?.dataset.close;
+  if (close) {
+    if (close === 'common') { shader.hasCommon = false; }
+    else { const i = shader.buffers.findIndex(b => b.id === close); removed[close] = shader.buffers.splice(i, 1)[0]; }
+    toast(passLabel(close) + ' removed; add it again to get its code back');
+    if (tab === close) tab = 'image';
+    setTab(tab); buildProgram(); persist(); return;
+  }
+  const t = e.target.closest('[data-tab]')?.dataset.tab;
+  if (t) setTab(t);
+});
+addPass.addEventListener('change', () => {
+  const id = addPass.value; if (!id) return;
+  if (id === 'common') shader.hasCommon = true;
+  else {
+    shader.buffers.push(removed[id] || { id, ch: [id, 'none', 'none', 'none'], code: `// Buffer ${id}: iChannel0 reads this buffer's previous frame\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    vec2 uv = fragCoord / iResolution.xy;\n    vec4 prev = texture(iChannel0, uv);\n    fragColor = mix(prev, vec4(uv, 0.5 + 0.5 * sin(iTime), 1.0), 0.05);\n}` });
+    shader.buffers.sort((a, b) => a.id.localeCompare(b.id));
+    delete removed[id];
+  }
+  setTab(id); buildProgram(); persist();
+});
+chbar.addEventListener('change', e => {
+  const i = e.target.dataset.ch, pass = passOf(tab); if (i == null || !pass) return;
+  pass.ch[+i] = e.target.value; persist(); if (tab === 'xml') setTab('xml');
+});
 src.addEventListener('scroll', () => { gutter.scrollTop = src.scrollTop; });
 let compileTimer;
 src.addEventListener('input', () => {
-  if (tab !== 'shader') return;
-  code = src.value; renderGutter(); persist();
+  if (tab === 'xml') return;
+  if (tab === 'common') shader.common = src.value; else passOf(tab).code = src.value;
+  renderGutter(); persist();
   clearTimeout(compileTimer); compileTimer = setTimeout(buildProgram, 700);
 });
 src.addEventListener('keydown', e => {
-  if (e.key === 'Tab' && tab === 'shader') {
+  if (e.key === 'Tab' && tab !== 'xml') {
     e.preventDefault();
-    const s = src.selectionStart;
-    src.setRangeText('    ', s, src.selectionEnd, 'end');
+    src.setRangeText('    ', src.selectionStart, src.selectionEnd, 'end');
     src.dispatchEvent(new Event('input'));
   } else if (e.key === 'Enter' && (e.altKey || e.ctrlKey)) { e.preventDefault(); buildProgram(); }
 });
-function setTab(t) {
-  tab = t;
-  $('#tabShader').setAttribute('aria-selected', t === 'shader');
-  $('#tabXml').setAttribute('aria-selected', t === 'xml');
-  src.readOnly = t === 'xml';
-  src.value = t === 'shader' ? code : buildXml();
-  renderGutter();
-}
-$('#tabShader').onclick = () => setTab('shader');
-$('#tabXml').onclick = () => setTab('xml');
 $('#compile').onclick = buildProgram;
 const presetSel = $('#preset');
-presetSel.innerHTML = '<option value="">Load preset...</option>' + Object.keys(PRESETS).map(k => `<option>${esc(k)}</option>`).join('');
+presetSel.innerHTML = '<option value="">Load preset...</option>' + [...Object.keys(PRESETS), ...Object.keys(MULTI_PRESETS)].map(k => `<option>${esc(k)}</option>`).join('');
 presetSel.onchange = () => {
-  if (!presetSel.value) return;
-  code = PRESETS[presetSel.value]; presetSel.value = '';
-  setTab('shader'); buildProgram(); persist();
+  const name = presetSel.value; if (!name) return;
+  presetSel.value = '';
+  const multi = MULTI_PRESETS[name];
+  shader = multi ? JSON.parse(JSON.stringify({ hasCommon: !!multi.common, ...multi })) : { hasCommon: false, common: '', image: { code: PRESETS[name], ch: [...IMAGE_CH] }, buffers: [] };
+  bufKey = '';
+  setTab('image'); buildProgram(); persist();
 };
 $('#glslFile').addEventListener('change', async e => {
   const file = e.target.files[0]; if (!file) return;
-  code = await file.text(); setTab('shader'); buildProgram(); persist();
+  const text = await file.text();
+  if (tab === 'common') shader.common = text; else (passOf(tab) || shader.image).code = text;
+  setTab(tab === 'xml' ? 'image' : tab); buildProgram(); persist();
+  e.target.value = '';
 });
-$('#copyCode').onclick = () => copy(tab === 'shader' ? code : buildXml(), tab === 'shader' ? 'Shader copied' : 'theme.xml copied');
+$('#copyCode').onclick = () => copy(src.value, (tab === 'xml' ? 'theme.xml' : passLabel(tab)) + ' copied');
 async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast('Copy was blocked; select the text and copy it'); } }
 
 /* ---------- layers UI ---------- */
@@ -470,7 +578,14 @@ function buildXml() {
   const a = (k, v) => ` ${k}="${esc(v)}"`;
   const lines = layers.map(l => {
     let s = `    <layer${a('type', l.type)}`;
-    if (l.type === 'shader') s += a('src', 'background.glsl') + a('scale', l.scale);
+    if (l.type === 'shader') {
+      const chs = (ch, def) => ch.map((c, i) => c !== def[i] ? a('channel' + i, c) : '').join('');
+      s += a('src', 'background.glsl') + a('scale', l.scale);
+      if (shader.hasCommon && shader.common.trim()) s += a('common', 'common.glsl');
+      s += chs(shader.image.ch, IMAGE_CH) + a('opacity', l.opacity);
+      if (!shader.buffers.length) return s + '/>';
+      return s + '>\n' + shader.buffers.map(b => `      <buffer${a('id', b.id)}${a('src', 'buffer' + b.id + '.glsl')}${chs(b.ch, NO_CH)}/>`).join('\n') + '\n    </layer>';
+    }
     if (l.type === 'gradient') s += a('from', l.from) + a('to', l.to) + a('angle', l.angle);
     if (l.type === 'image') { if (!l.file) return null; s += a('src', l.file); if (l['scroll-x'] || l['scroll-y']) s += a('scroll-x', l['scroll-x']) + a('scroll-y', l['scroll-y']); }
     if (l.type === 'gameart' && l.blur) s += a('blur', l.blur);
@@ -507,27 +622,81 @@ function cover(img, iw, ih) {
   ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
 }
 function rgba(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
-function renderShader(l, dt) {
-  if (!gl || !program) return false;
-  const w = Math.max(1, Math.round(W * l.scale)), h = Math.max(1, Math.round(H * l.scale));
-  if (glc.width !== w || glc.height !== h) { glc.width = w; glc.height = h; }
+function ensureBuffers(w, h) {
+  const key = `${w}x${h}:${shader.buffers.map(b => b.id).join('')}`;
+  if (key === bufKey) return;
+  bufKey = key; shaderFrame = 0;
+  for (const st of Object.values(bufTex)) st.tex.forEach(t => gl.deleteTexture(t));
+  bufTex = {};
+  if (!fbo) fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  for (const b of shader.buffers) {
+    const tex = [0, 1].map(() => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      if (floatBuffers) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      return t;
+    });
+    bufTex[b.id] = { tex, cur: 0 };
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+function channelTex(name, w, h) {
+  if (name === 'gameart') return [artTex, artW, artH];
+  const st = bufTex[name];
+  return st ? [st.tex[st.cur], w, h] : [blankTex, 1, 1];
+}
+function drawPass(prog, ch, w, h, dt) {
   gl.viewport(0, 0, w, h);
-  gl.useProgram(program);
-  const u = n => gl.getUniformLocation(program, n);
+  gl.useProgram(prog);
+  const u = n => gl.getUniformLocation(prog, n);
   const acc = parseInt($('#cAccent').value.slice(1), 16);
   const d = new Date();
   gl.uniform3f(u('iResolution'), w, h, 1);
   gl.uniform1f(u('iTime'), time);
   gl.uniform1f(u('iTimeDelta'), dt);
   gl.uniform1f(u('iFrameRate'), dt > 0 ? 1 / dt : 60);
-  gl.uniform1i(u('iFrame'), frame);
+  gl.uniform1i(u('iFrame'), shaderFrame);
   gl.uniform4f(u('iMouse'), mouse.x * w, (1 - mouse.y) * h, 0, 0);
   gl.uniform4f(u('iDate'), d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds());
+  gl.uniform1f(u('iSampleRate'), 44100);
+  gl.uniform1fv(u('iChannelTime'), [time, time, time, time]);
   gl.uniform3f(u('iAccent'), (acc >> 16) / 255, ((acc >> 8) & 255) / 255, (acc & 255) / 255);
   gl.uniform1f(u('iSelection'), 2);
-  gl.uniform3fv(u('iChannelResolution'), [artW, artH, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
-  ['iChannel0', 'iChannel1', 'iChannel2', 'iChannel3'].forEach((n, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, i === 0 ? artTex : blankTex); gl.uniform1i(u(n), i); });
+  const res = [];
+  ch.forEach((name, i) => {
+    const [t, cw, chh] = channelTex(name, w, h);
+    res.push(cw, chh, 1);
+    gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u('iChannel' + i), i);
+  });
+  gl.activeTexture(gl.TEXTURE0);
+  gl.uniform3fv(u('iChannelResolution'), res);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function renderShader(l, dt) {
+  if (!gl || !progs.image) return false;
+  if (!playing && rendered) return true;
+  const w = Math.max(1, Math.round(W * l.scale)), h = Math.max(1, Math.round(H * l.scale));
+  if (glc.width !== w || glc.height !== h) { glc.width = w; glc.height = h; }
+  ensureBuffers(w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  for (const b of shader.buffers) {
+    const st = bufTex[b.id], prog = progs[b.id];
+    if (!st || !prog) continue;
+    const write = 1 - st.cur;
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, st.tex[write], 0);
+    drawPass(prog, b.ch, w, h, dt);
+    st.cur = write;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  drawPass(progs.image, shader.image.ch, w, h, dt);
+  shaderFrame++;
+  rendered = true;
   return true;
 }
 function paintLayer(l, dt) {
@@ -637,7 +806,7 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 $('#play').onclick = () => { playing = !playing; $('#play').innerHTML = playing ? '&#10074;&#10074;' : '&#9654;'; $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play'); };
-$('#rewind').onclick = () => { time = 0; frame = 0; };
+$('#rewind').onclick = () => { time = 0; frame = 0; bufKey = ''; rendered = false; };
 
 /* ---------- export ---------- */
 const CRC = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -672,7 +841,11 @@ window.claude?.use?.('downloads').then(d => { downloads = d; }).catch(() => {});
 $('#exportZip').onclick = async () => {
   const enc = new TextEncoder();
   const files = [{ name: 'theme.xml', data: enc.encode(buildXml()) }, { name: 'preview.png', data: await previewPng() }];
-  if (layers.some(l => l.type === 'shader')) files.push({ name: 'background.glsl', data: enc.encode(code) });
+  if (layers.some(l => l.type === 'shader')) {
+    files.push({ name: 'background.glsl', data: enc.encode(shader.image.code) });
+    if (shader.hasCommon && shader.common.trim()) files.push({ name: 'common.glsl', data: enc.encode(shader.common) });
+    for (const b of shader.buffers) files.push({ name: 'buffer' + b.id + '.glsl', data: enc.encode(b.code) });
+  }
   for (const l of layers) if (l.type === 'image' && l.file && images[l.file] && !files.some(f => f.name === l.file))
     files.push({ name: l.file, data: new Uint8Array(await images[l.file].file.arrayBuffer()) });
   const blob = zip(files), filename = slug() + '.zip';
@@ -691,7 +864,7 @@ $('#exportCatalog').onclick = () => {
 };
 
 renderLayers();
-setTab('shader');
+setTab('image');
 buildProgram();
 requestAnimationFrame(loop);
 }

@@ -39,7 +39,7 @@ from a catalog inside the app (top row **Themes**).
 | `gradient`  | `from`, `to`, `angle` (degrees)                                               |
 | `image`     | `src`; `scroll-x`/`scroll-y` in px/s tile and scroll it, otherwise it covers the screen |
 | `video`     | `src`, `loop`                                                                 |
-| `shader`    | `src` (a `.glsl` file), `scale` (0.1-1, render resolution; default 0.5)      |
+| `shader`    | `src` (a `.glsl` file), `scale` (0.1-1, render resolution; default 0.5), `common`, `channel0`-`channel3`, `<buffer>` children (see below) |
 | `gameart`   | `blur`; shows the selected game's `pic1.png` with a crossfade                 |
 | `waves`     | `color`, `count` (1-12), `amplitude`, `speed`                                 |
 | `particles` | `color`, `count`, `size` and `speed` as `min-max`, `direction` = up, down, left, right or float |
@@ -51,17 +51,34 @@ An optional `preview.png` in the folder is shown in the theme list.
 ## Shader layers
 
 A shader layer runs Shadertoy-style GLSL: write `void mainImage(out vec4 fragColor, in vec2 fragCoord)`.
-Most single-pass shaders from shadertoy.com work after pasting. Available inputs:
+Shaders from shadertoy.com work after pasting, including multipass ones (see below). Available inputs:
 
 | Uniform | Meaning |
 |---------|---------|
 | `iResolution`, `iTime`, `iTimeDelta`, `iFrameRate`, `iFrame`, `iMouse`, `iDate` | Same as Shadertoy |
-| `iChannel0` | The selected game's background art (`pic1.png`); black if the game has none |
-| `iChannel1`-`iChannel3` | Black (Shadertoy buffers and keyboard input are not supported) |
+| `iChannel0`-`iChannel3` | Whatever the pass's `channelN` attribute names (below). By default the Image pass gets the selected game's background art (`pic1.png`) on `iChannel0`, black if the game has none |
+| `iChannelResolution`, `iChannelTime`, `iSampleRate` | Same as Shadertoy |
 | `iAccent` | The theme accent colour as `vec3` |
 | `iSelection` | Index of the selected game, handy for transitions |
 
 The emulator compiles it as GLSL 3.30 core (or ES 3.00), so use `texture()`, not `texture2D()`.
+### Multipass (Common, Buffer A-D)
+
+Shadertoy's Common and Buffer A-D tabs map to extra files:
+
+```xml
+<layer type="shader" src="background.glsl" common="common.glsl" channel0="B" scale="0.5">
+  <buffer id="A" src="bufferA.glsl" channel0="A" channel1="gameart"/>
+  <buffer id="B" src="bufferB.glsl" channel0="A"/>
+</layer>
+```
+
+- `common` is pasted in front of every pass.
+- Buffers run every frame in order A, B, C, D, then the Image pass (`src`). Each renders at the layer's `scale` into a 16-bit float target (8-bit if the GPU can't).
+- `channel0`-`channel3` on the layer (Image pass) or on a `<buffer>` choose what `iChannelN` reads: `A`-`D` (that buffer's latest output; a buffer reading itself gets its previous frame, like Shadertoy), `gameart`, or `none` (black). Unset channels are black, except the Image pass's `channel0`, which defaults to `gameart`.
+- Buffers start cleared to zero; `iFrame` restarts at 0 when the shelf is resized.
+- Not supported: cubemap passes, sound, keyboard, and textures/videos from Shadertoy's channel picker.
+
 A shader that fails to compile is skipped and the error is written to the log.
 
 `documents/shelf-theme-generator/index.html` (hosted at https://diegolix29.github.io/shadlix-shelf-themes/) is a Shadertoy-like editor for all of this: live preview

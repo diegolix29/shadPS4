@@ -70,6 +70,22 @@ bool ParseBool(const QXmlStreamAttributes& attrs, const char* name, bool fallbac
     return value == "true" || value == "1" || value == "yes";
 }
 
+QString ParseChannel(const QXmlStreamAttributes& attrs, int index, const QString& fallback) {
+    const QString name = QStringLiteral("channel%1").arg(index);
+    if (!attrs.hasAttribute(name)) {
+        return fallback;
+    }
+    const QString value = attrs.value(name).toString().trimmed();
+    if (value.compare(QLatin1String("gameart"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("gameart");
+    }
+    const QString id = value.toUpper();
+    if (id.size() == 1 && id[0] >= 'A' && id[0] <= 'D') {
+        return id;
+    }
+    return {};
+}
+
 QString ResolveSource(const QString& directory, const QString& relative) {
     if (relative.isEmpty() || directory.isEmpty()) {
         return {};
@@ -165,12 +181,17 @@ std::optional<ShelfTheme> ShelfTheme::Load(const QString& directory, QString* er
     theme.directory = directory;
     bool sawRoot = false;
     bool inBackground = false;
+    bool inShaderLayer = false;
 
     QXmlStreamReader xml(&file);
     while (!xml.atEnd()) {
         xml.readNext();
         if (xml.isEndElement() && xml.name() == QLatin1String("background")) {
             inBackground = false;
+            continue;
+        }
+        if (xml.isEndElement() && xml.name() == QLatin1String("layer")) {
+            inShaderLayer = false;
             continue;
         }
         if (!xml.isStartElement()) {
@@ -223,6 +244,10 @@ std::optional<ShelfTheme> ShelfTheme::Load(const QString& directory, QString* er
             layer.amplitude = ParseReal(attrs, "amplitude", layer.amplitude);
             layer.blur = std::clamp(ParseReal(attrs, "blur", 0), 0.0, 64.0);
             layer.scale = std::clamp(ParseReal(attrs, "scale", 0.5), 0.1, 1.0);
+            layer.common = ResolveSource(directory, attrs.value("common").toString());
+            for (int i = 0; i < 4; ++i) {
+                layer.channels[i] = ParseChannel(attrs, i, layer.channels[i]);
+            }
 
             const bool needsSource = layer.type == ShelfLayer::Type::Image ||
                                      layer.type == ShelfLayer::Type::Video ||
@@ -231,6 +256,26 @@ std::optional<ShelfTheme> ShelfTheme::Load(const QString& directory, QString* er
                 continue;
             }
             theme.layers.push_back(layer);
+            inShaderLayer = layer.type == ShelfLayer::Type::Shader;
+        } else if (name == QLatin1String("buffer") && inShaderLayer) {
+            ShelfLayer& layer = theme.layers.back();
+            const QString id = attrs.value("id").toString().trimmed().toUpper();
+            const bool validId = id.size() == 1 && id[0] >= 'A' && id[0] <= 'D';
+            const bool duplicate =
+                std::any_of(layer.buffers.begin(), layer.buffers.end(),
+                            [&id](const ShelfShaderPass& pass) { return pass.id == id; });
+            ShelfShaderPass pass;
+            pass.id = id;
+            pass.source = ResolveSource(directory, attrs.value("src").toString());
+            for (int i = 0; i < 4; ++i) {
+                pass.channels[i] = ParseChannel(attrs, i, {});
+            }
+            if (validId && !duplicate && !pass.source.isEmpty()) {
+                layer.buffers.push_back(pass);
+                std::sort(
+                    layer.buffers.begin(), layer.buffers.end(),
+                    [](const ShelfShaderPass& a, const ShelfShaderPass& b) { return a.id < b.id; });
+            }
         } else if (name == QLatin1String("music")) {
             theme.music = ResolveSource(directory, attrs.value("src").toString());
             theme.musicVolume = std::clamp(ParseReal(attrs, "volume", 0.35), 0.0, 1.0);

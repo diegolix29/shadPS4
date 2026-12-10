@@ -81,13 +81,32 @@ void ShelfBackground::setTheme(const ShelfTheme& theme) {
             break;
         }
         case ShelfLayer::Type::Shader: {
-            QFile file(layer.source);
-            if (!file.open(QIODevice::ReadOnly)) {
+            const auto readText = [](const QString& path, QString& out) {
+                QFile file(path);
+                if (!file.open(QIODevice::ReadOnly)) {
+                    return false;
+                }
+                out = QString::fromUtf8(file.readAll());
+                return true;
+            };
+            ShelfShaderProgramSource source;
+            source.image.channels = layer.channels;
+            if (!readText(layer.source, source.image.code) ||
+                (!layer.common.isEmpty() && !readText(layer.common, source.common))) {
+                continue;
+            }
+            bool buffersRead = true;
+            for (const ShelfShaderPass& pass : layer.buffers) {
+                ShelfShaderProgramSource::Pass buffer{pass.id, {}, pass.channels};
+                buffersRead = buffersRead && readText(pass.source, buffer.code);
+                source.buffers.push_back(buffer);
+            }
+            if (!buffersRead) {
                 continue;
             }
             state.shader = std::make_shared<ShelfShaderRenderer>();
             QString error;
-            if (!state.shader->init(QString::fromUtf8(file.readAll()), &error)) {
+            if (!state.shader->init(source, &error)) {
                 qWarning() << "Shelf shader" << layer.source << "failed:" << error;
                 continue;
             }

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <optional>
 #include <QByteArray>
 #include <QColor>
@@ -10,6 +11,12 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+
+struct ShelfShaderPass {
+    QString id;
+    QString source;
+    std::array<QString, 4> channels;
+};
 
 struct ShelfLayer {
     enum class Type { Gradient, Image, Video, Shader, Particles, Waves, GameArt, Vignette };
@@ -33,6 +40,9 @@ struct ShelfLayer {
     qreal speed = 0.3;
     qreal blur = 0.0;
     qreal scale = 0.5;
+    QString common;
+    std::array<QString, 4> channels{QStringLiteral("gameart"), {}, {}, {}};
+    QVector<ShelfShaderPass> buffers;
 };
 
 struct ShelfTheme {
