@@ -81,7 +81,6 @@ public:
 
     using IterateDirectoryCallback =
         std::function<void(const std::filesystem::path& host_path, bool is_file)>;
-    std::vector<std::string> CollectChildMountSegments(std::string_view dir);
     void IterateDirectory(std::string_view guest_directory,
                           const IterateDirectoryCallback& callback);
 

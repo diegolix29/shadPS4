@@ -35,7 +35,8 @@ enum class PathType {
     CustomAudios,    // Where custom audios are stored.
     FontsDir,        // Where dumped system fonts are stored.
     HomeDir,         // Where home directory is stored.
-    CustomModulesDir // Where custom modules are stored.
+    CustomModulesDir, // Where custom modules are stored.
+    LicensesDir,      // Where license files are stored.
 };
 
 enum class PathInitState { Uninitialized, Portable, Global };
@@ -64,6 +65,7 @@ constexpr auto FONTS_DIR = "fonts";
 constexpr auto TROPHY_DIR = "trophy";
 constexpr auto HOME_DIR = "home";
 constexpr auto CUSTOM_MODULES_DIR = "custom_modules";
+constexpr auto LICENSES_DIR = "licenses";
 
 // Filenames
 constexpr auto LOG_FILE = "shad_log.txt";
