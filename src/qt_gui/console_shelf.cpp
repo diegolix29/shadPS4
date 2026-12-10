@@ -18,6 +18,7 @@
 #include <QPainterPath>
 #include <QPropertyAnimation>
 #include <QPushButton>
+#include <QSlider>
 #include <QSoundEffect>
 #include <QStyle>
 #include <QTime>
@@ -231,6 +232,41 @@ void ConsoleShelf::buildUi() {
     }
     top->addStretch(1);
 
+    m_hueSlider = new QSlider(Qt::Horizontal, m_topBar);
+    m_hueSlider->setRange(0, 359);
+    m_hueSlider->setValue(Config::getShelfDefaultHue());
+    m_hueSlider->setFixedWidth(140);
+    m_hueSlider->setFocusPolicy(Qt::NoFocus);
+    m_hueSlider->setCursor(Qt::PointingHandCursor);
+    m_hueSlider->setToolTip(tr("Background color"));
+    m_hueSlider->setStyleSheet(R"(
+        QSlider::groove:horizontal {
+            height: 8px; border-radius: 4px;
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                stop:0 #ff0000, stop:0.17 #ffff00, stop:0.33 #00ff00, stop:0.5 #00ffff,
+                stop:0.67 #0000ff, stop:0.83 #ff00ff, stop:1 #ff0000);
+        }
+        QSlider::handle:horizontal {
+            width: 14px; margin: -4px 0; border-radius: 7px;
+            background: white; border: 2px solid rgba(0, 0, 0, 120);
+        }
+    )");
+    const auto saveHue = []() {
+        Config::saveMainWindow(Common::FS::GetUserPath(Common::FS::PathType::UserDir) /
+                               "config.toml");
+    };
+    connect(m_hueSlider, &QSlider::valueChanged, this, [this, saveHue](int hue) {
+        Config::setShelfDefaultHue(hue);
+        m_theme = ShelfTheme::BuiltIn();
+        m_background->setLayerColors(m_theme);
+        applyThemeStyle();
+        if (!m_hueSlider->isSliderDown()) {
+            saveHue();
+        }
+    });
+    connect(m_hueSlider, &QSlider::sliderReleased, this, saveHue);
+    top->addWidget(m_hueSlider);
+
     m_running = new QLabel(m_topBar);
     m_running->setObjectName("shelfRunning");
     top->addWidget(m_running);
@@ -351,6 +387,7 @@ void ConsoleShelf::reloadTheme() {
     m_theme = ShelfThemes::Current();
     m_background->setTheme(m_theme);
     applyThemeStyle();
+    m_hueSlider->setVisible(m_theme.directory.isEmpty());
 
     const auto loadSound = [](QSoundEffect* effect, const QString& path) {
         effect->setSource(path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path));

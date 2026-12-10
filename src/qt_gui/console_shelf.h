@@ -23,6 +23,7 @@ class QLabel;
 class QMediaPlayer;
 class QPropertyAnimation;
 class QPushButton;
+class QSlider;
 class QSoundEffect;
 class QTimer;
 class ShelfBackground;
@@ -154,6 +155,7 @@ private:
     QLabel* m_clock = nullptr;
     QLabel* m_controller = nullptr;
     QLabel* m_running = nullptr;
+    QSlider* m_hueSlider = nullptr;
     QLabel* m_title = nullptr;
     QLabel* m_meta = nullptr;
     QLabel* m_empty = nullptr;

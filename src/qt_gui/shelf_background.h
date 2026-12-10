@@ -25,6 +25,7 @@ public:
     ~ShelfBackground() override;
 
     void setTheme(const ShelfTheme& theme);
+    void setLayerColors(const ShelfTheme& theme);
     void setGameArt(const QPixmap& art);
     void setAnimating(bool animating);
     void setSelection(int selection);

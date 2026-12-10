@@ -133,6 +133,25 @@ void ShelfBackground::setTheme(const ShelfTheme& theme) {
     update();
 }
 
+void ShelfBackground::setLayerColors(const ShelfTheme& theme) {
+    int next = 0;
+    for (LayerState& state : m_layers) {
+        while (next < theme.layers.size() && theme.layers[next].type != state.layer.type) {
+            ++next;
+        }
+        if (next == theme.layers.size()) {
+            break;
+        }
+        state.layer.color = theme.layers[next].color;
+        state.layer.color2 = theme.layers[next].color2;
+        if (state.shader) {
+            state.shader->setAccent(theme.accent);
+        }
+        ++next;
+    }
+    update();
+}
+
 void ShelfBackground::setGameArt(const QPixmap& art) {
     if (art.cacheKey() == m_artSource.cacheKey() && !art.isNull()) {
         return;

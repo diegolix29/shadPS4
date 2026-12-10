@@ -226,6 +226,7 @@ static ConfigEntry<bool> fpsLimiterEnabled(false);
 static std::string guiStyle = "Fusion";
 static bool consoleShelfUI = true;
 static std::string shelfTheme = "";
+static int shelfDefaultHue = 215;
 static std::string shelfThemeIndexUrl =
     "https://raw.githubusercontent.com/diegolix29/shadlix-shelf-themes/main/index.xml";
 static std::string g_customBackgroundImage;
@@ -748,6 +749,14 @@ std::string getShelfTheme() {
 
 void setShelfTheme(const std::string& name) {
     shelfTheme = name;
+}
+
+int getShelfDefaultHue() {
+    return shelfDefaultHue;
+}
+
+void setShelfDefaultHue(int hue) {
+    shelfDefaultHue = ((hue % 360) + 360) % 360;
 }
 
 std::string getShelfThemeIndexUrl() {
@@ -2220,6 +2229,7 @@ static void LoadImpl(const std::filesystem::path& path, bool is_game_specific) {
         guiStyle = toml::find_or<std::string>(gui, "guiStyle", "");
         consoleShelfUI = toml::find_or<bool>(gui, "consoleShelfUI", true);
         shelfTheme = toml::find_or<std::string>(gui, "shelfTheme", "");
+        shelfDefaultHue = toml::find_or<int>(gui, "shelfDefaultHue", 215);
         shelfThemeIndexUrl =
             toml::find_or<std::string>(gui, "shelfThemeIndexUrl", shelfThemeIndexUrl);
         version_path = toml::find_or<std::string>(gui, "version_path", "");
@@ -2801,6 +2811,7 @@ static void SaveImpl(const std::filesystem::path& path, bool is_game_specific) {
     data["GUI"]["guiStyle"] = guiStyle;
     data["GUI"]["consoleShelfUI"] = consoleShelfUI;
     data["GUI"]["shelfTheme"] = shelfTheme;
+    data["GUI"]["shelfDefaultHue"] = shelfDefaultHue;
     data["GUI"]["shelfThemeIndexUrl"] = shelfThemeIndexUrl;
     data["GUI"]["version_path"] = version_path;
     toml::value toolbar_map = toml::table{};
@@ -2872,6 +2883,7 @@ void saveMainWindow(const std::filesystem::path& path) {
     data["GUI"]["guiStyle"] = guiStyle;
     data["GUI"]["consoleShelfUI"] = consoleShelfUI;
     data["GUI"]["shelfTheme"] = shelfTheme;
+    data["GUI"]["shelfDefaultHue"] = shelfDefaultHue;
     data["GUI"]["shelfThemeIndexUrl"] = shelfThemeIndexUrl;
     data["GUI"]["version_path"] = version_path;
     toml::value toolbar_map = toml::table{};

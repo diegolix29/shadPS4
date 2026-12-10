@@ -369,7 +369,11 @@ int main(int argc, char* argv[]) {
         }
 
         if (!modsFolder.has_value()) {
-            auto base_folder = eboot_path.parent_path();
+            auto base_folder =
+                std::filesystem::is_directory(eboot_path) ||
+                        Core::FileSys::IsZArchiveFile(eboot_path)
+                    ? Core::FileSys::StripZArchiveExtension(eboot_path)
+                    : eboot_path.parent_path();
             auto parent = base_folder.parent_path();
             auto game_folder_name = base_folder.filename().string();
 
@@ -377,11 +381,11 @@ int main(int argc, char* argv[]) {
             bool found = false;
 
             for (const auto& suffix : modSuffixes) {
-                auto auto_mods_folder = parent / (game_folder_name + suffix);
-                if (std::filesystem::is_directory(auto_mods_folder)) {
-                    modsFolder = auto_mods_folder;
+                if (auto auto_mods_folder =
+                        Core::FileSys::ResolveGameRoot(parent / (game_folder_name + suffix))) {
+                    modsFolder = *auto_mods_folder;
                     Core::FileSys::MntPoints::enable_mods = true;
-                    std::cout << "Auto-detected mods folder: " << auto_mods_folder << "\n";
+                    std::cout << "Auto-detected mods folder: " << *auto_mods_folder << "\n";
                     found = true;
                     break;
                 }
@@ -390,14 +394,14 @@ int main(int argc, char* argv[]) {
             // Patch/update overlays are resolved generically by fs.cpp (which prefers
             // "-UPDATE", falling back to "-patch") and don't need an explicit override here,
             // but log the detected overlay for parity/visibility with mods detection.
-            std::filesystem::path patch_overlay_path = base_folder;
-            patch_overlay_path += "-UPDATE";
-            if (!std::filesystem::exists(patch_overlay_path)) {
-                patch_overlay_path = base_folder;
-                patch_overlay_path += "-patch";
+            auto patch_overlay_path =
+                Core::FileSys::ResolveGameRoot(Core::FileSys::OverlayPath(base_folder, "-UPDATE"));
+            if (!patch_overlay_path) {
+                patch_overlay_path = Core::FileSys::ResolveGameRoot(
+                    Core::FileSys::OverlayPath(base_folder, "-patch"));
             }
-            if (std::filesystem::exists(patch_overlay_path)) {
-                std::cout << "Detected patch/update overlay: " << patch_overlay_path << "\n";
+            if (patch_overlay_path) {
+                std::cout << "Detected patch/update overlay: " << *patch_overlay_path << "\n";
             }
         } else {
             std::cout << "Using manually specified mods folder: " << modsFolder->string() << "\n";

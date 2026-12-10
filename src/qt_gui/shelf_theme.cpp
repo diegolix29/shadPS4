@@ -112,6 +112,13 @@ std::optional<ShelfLayer::Type> ParseLayerType(const QString& type) {
     return *it;
 }
 
+constexpr int BuiltInBaseHue = 215;
+
+QColor ShiftHue(const QColor& color, int hue) {
+    const int shifted = ((color.hsvHue() + hue - BuiltInBaseHue) % 360 + 360) % 360;
+    return QColor::fromHsv(shifted, color.hsvSaturation(), color.value(), color.alpha());
+}
+
 bool IsSafeEntryPath(const QString& path) {
     if (path.isEmpty() || QDir::isAbsolutePath(path) || path.contains(':')) {
         return false;
@@ -128,10 +135,14 @@ ShelfTheme ShelfTheme::BuiltIn() {
     theme.author = "shadPS4";
     theme.version = "1";
 
+    const int hue = Config::getShelfDefaultHue();
+    theme.accent = ShiftHue(theme.accent, hue);
+    theme.subtext = ShiftHue(theme.subtext, hue);
+
     ShelfLayer gradient;
     gradient.type = ShelfLayer::Type::Gradient;
-    gradient.color = QColor(8, 16, 48);
-    gradient.color2 = QColor(28, 64, 128);
+    gradient.color = ShiftHue(QColor(8, 16, 48), hue);
+    gradient.color2 = ShiftHue(QColor(28, 64, 128), hue);
     gradient.angle = 70;
     theme.layers.push_back(gradient);
 
@@ -142,7 +153,7 @@ ShelfTheme ShelfTheme::BuiltIn() {
 
     ShelfLayer waves;
     waves.type = ShelfLayer::Type::Waves;
-    waves.color = QColor(120, 180, 255);
+    waves.color = ShiftHue(QColor(120, 180, 255), hue);
     waves.count = 4;
     waves.amplitude = 36;
     waves.speed = 0.25;
@@ -151,7 +162,7 @@ ShelfTheme ShelfTheme::BuiltIn() {
 
     ShelfLayer particles;
     particles.type = ShelfLayer::Type::Particles;
-    particles.color = QColor(200, 225, 255);
+    particles.color = ShiftHue(QColor(200, 225, 255), hue);
     particles.count = 70;
     particles.minSize = 1.5;
     particles.maxSize = 4.5;

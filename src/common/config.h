@@ -174,6 +174,8 @@ bool getConsoleShelfUI();
 void setConsoleShelfUI(bool enable);
 std::string getShelfTheme();
 void setShelfTheme(const std::string& name);
+int getShelfDefaultHue();
+void setShelfDefaultHue(int hue);
 std::string getShelfThemeIndexUrl();
 void setShelfThemeIndexUrl(const std::string& url);
 std::string getVersionPath();

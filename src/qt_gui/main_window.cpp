@@ -734,10 +734,26 @@ void MainWindow::SetConsoleShelfMode(bool enabled) {
     } else {
         m_shelf->hideShelf();
     }
+    UpdateShelfWindowChrome();
     if (Config::getConsoleShelfUI() != enabled) {
         Config::setConsoleShelfUI(enabled);
         Config::saveMainWindow(Common::FS::GetUserPath(Common::FS::PathType::UserDir) /
                                "config.toml");
+    }
+}
+
+void MainWindow::UpdateShelfWindowChrome() {
+    const bool immersive = m_shelf && m_shelf->isVisible() && isFullScreen();
+    ui->menuBar->setVisible(!immersive);
+    if (statusBar) {
+        statusBar->setVisible(!immersive);
+    }
+}
+
+void MainWindow::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange) {
+        UpdateShelfWindowChrome();
     }
 }
 
@@ -1978,12 +1994,12 @@ void MainWindow::CreateConnects() {
                     QMetaObject::invokeMethod(this, [this]() {
                         Config::setGameRunning(false);
                         UpdateToolbarButtons();
-                        setWindowState(Qt::WindowNoState);
+                        setWindowState(windowState() & ~Qt::WindowMinimized);
                         show();
                     });
                 };
 
-                setWindowState(Qt::WindowMinimized);
+                setWindowState(windowState() | Qt::WindowMinimized);
             });
 
     connect(m_game_grid_frame.get()->m_zar_list, &QListWidget::itemDoubleClicked, this,
@@ -2021,12 +2037,12 @@ void MainWindow::CreateConnects() {
                     QMetaObject::invokeMethod(this, [this]() {
                         Config::setGameRunning(false);
                         UpdateToolbarButtons();
-                        setWindowState(Qt::WindowNoState);
+                        setWindowState(windowState() & ~Qt::WindowMinimized);
                         show();
                     });
                 };
 
-                setWindowState(Qt::WindowMinimized);
+                setWindowState(windowState() | Qt::WindowMinimized);
             });
 
     connect(m_game_grid_frame.get(), &QTableWidget::currentCellChanged, this,
@@ -3000,17 +3016,19 @@ void MainWindow::StartGameWithArgs(QStringList args, int forcedIndex) {
             bool enableMods = Config::getEnableMods();
             bool enableUpdates = Config::getEnableUpdates();
 
+            const bool isArchive = Core::FileSys::IsZArchiveFile(base_folder);
             if (hasUpdate && enableUpdates) {
                 Config::setRestartWithBaseGame(false);
-                auto update_eboot = update_folder / "eboot.bin";
-                if (std::filesystem::exists(update_eboot)) {
-                    file = update_eboot;
-                } else {
-                    file = base_folder / "eboot.bin";
+                if (!isArchive) {
+                    auto update_eboot = update_folder / "eboot.bin";
+                    file = std::filesystem::exists(update_eboot) ? update_eboot
+                                                                 : base_folder / "eboot.bin";
                 }
             } else if (hasUpdate && !enableUpdates) {
                 Config::setRestartWithBaseGame(true);
-                file = base_folder / "eboot.bin";
+                if (!isArchive) {
+                    file = base_folder / "eboot.bin";
+                }
                 ignorePatches = true;
             }
 
@@ -3092,7 +3110,7 @@ void MainWindow::StartGameWithArgs(QStringList args, int forcedIndex) {
         QString emulatorExePath = QString::fromStdString(Config::getVersionPath());
 
         m_ipc_client->startGame(QFileInfo(emulatorExePath), fullArgs, workDir);
-        setWindowState(Qt::WindowMinimized);
+        setWindowState(windowState() | Qt::WindowMinimized);
     } else if (Config::getBootLauncher() && Config::getSdlInstalled()) {
         QString emulatorExePath = QString::fromStdString(Config::getVersionPath());
         QStringList final_args = args;
@@ -3121,13 +3139,13 @@ void MainWindow::StartGameWithArgs(QStringList args, int forcedIndex) {
         if (!started) {
             QMessageBox::critical(this, tr("Error"), tr("Failed to launch game in detached mode."));
         } else {
-            setWindowState(Qt::WindowMinimized);
+            setWindowState(windowState() | Qt::WindowMinimized);
         }
     } else {
 
         m_ipc_client->startGame(QFileInfo(QCoreApplication::applicationFilePath()), fullArgs,
                                 workDir);
-        setWindowState(Qt::WindowMinimized);
+        setWindowState(windowState() | Qt::WindowMinimized);
     }
     if (ignorePatches) {
         Core::FileSys::MntPoints::ignore_game_patches = false;
@@ -3140,7 +3158,7 @@ void MainWindow::StartGameWithArgs(QStringList args, int forcedIndex) {
         QMetaObject::invokeMethod(this, [this]() {
             Config::setGameRunning(false);
             UpdateToolbarButtons();
-            setWindowState(Qt::WindowNoState);
+            setWindowState(windowState() & ~Qt::WindowMinimized);
             show();
             raise();
             activateWindow();
@@ -3302,7 +3320,7 @@ void MainWindow::BootZarGame() {
         m_ipc_client->startGame(fileInfo, final_args, workDir, false);
         m_ipc_client->setActiveController(GamepadSelect::GetSelectedGamepad());
 
-        setWindowState(Qt::WindowMinimized);
+        setWindowState(windowState() | Qt::WindowMinimized);
     }
 }
 
@@ -3719,7 +3737,7 @@ void MainWindow::StartGameWithPath(const QString& gamePath) {
         QMetaObject::invokeMethod(this, [this]() {
             Config::setGameRunning(false);
             UpdateToolbarButtons();
-            setWindowState(Qt::WindowNoState);
+            setWindowState(windowState() & ~Qt::WindowMinimized);
             show();
             raise();
             activateWindow();
@@ -3761,7 +3779,7 @@ void MainWindow::StartEmulator(std::filesystem::path path, QStringList args) {
     m_ipc_client->startGame(fileInfo, final_args, workDir, false);
     m_ipc_client->setActiveController(GamepadSelect::GetSelectedGamepad());
 
-    setWindowState(Qt::WindowMinimized);
+    setWindowState(windowState() | Qt::WindowMinimized);
 }
 
 void MainWindow::ApplyLastUsedStyle() {

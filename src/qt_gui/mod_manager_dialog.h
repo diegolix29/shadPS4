@@ -119,6 +119,7 @@ private:
 
     QString gameSerial;
     QString gamePath;
+    QString overlayBase;
     QSet<QString> greyedOutMods;
 
     QString modsRoot;

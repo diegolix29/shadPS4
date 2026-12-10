@@ -5,6 +5,7 @@
 
 #include <unordered_map>
 #include <QColor>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
 #include <QHash>
@@ -14,6 +15,7 @@
 #include <QString>
 #include "common/path_util.h"
 #include "compatibility_info.h"
+#include "core/file_sys/fs.h"
 #include "core/file_sys/ifile.h"
 
 struct GameInfo {
@@ -81,53 +83,60 @@ public:
     }
 
     static void GetFolderSize(GameInfo& game) {
-        QString dirPath;
-        Common::FS::PathToQString(dirPath, game.path);
-        QDir dir(dirPath);
-        QDirIterator it(dir.absolutePath(), QDirIterator::Subdirectories);
-        qint64 total = 0;
-
         if (!Config::GetLoadGameSizeEnabled()) {
             game.size = FormatSize(0).toStdString();
             return;
         }
 
-        // Cache path
+        std::vector<std::filesystem::path> roots{game.path};
+        for (const auto suffix : {"-UPDATE", "-patch"}) {
+            if (auto root = Core::FileSys::ResolveGameRoot(
+                    Core::FileSys::OverlayPath(game.path, suffix))) {
+                roots.push_back(*root);
+                break;
+            }
+        }
+
+        QString gamePath;
+        Common::FS::PathToQString(gamePath, game.path);
+        const QString cacheName =
+            QStringLiteral("size_cache_%1.txt")
+                .arg(QString::fromLatin1(
+                    QCryptographicHash::hash(gamePath.toUtf8(), QCryptographicHash::Sha1)
+                        .toHex()));
         QDir cacheDir =
             QDir(Common::FS::GetUserPath(Common::FS::PathType::MetaDataDir) / game.serial);
         if (!cacheDir.exists()) {
             cacheDir.mkpath(".");
         }
-        QFile size_cache_file(cacheDir.absoluteFilePath("size_cache.txt"));
-        QFileInfo cacheInfo(size_cache_file);
-        QFileInfo dirInfo(dirPath);
+        QFile size_cache_file(cacheDir.absoluteFilePath(cacheName));
+        const QFileInfo cacheInfo(size_cache_file);
 
-        // Check if cache file exists and is valid
-        if (size_cache_file.exists() && cacheInfo.lastModified() >= dirInfo.lastModified()) {
-            if (size_cache_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                QTextStream in(&size_cache_file);
-                QString cachedSize = in.readLine();
-                size_cache_file.close();
-
-                if (!cachedSize.isEmpty()) {
-                    game.size = cachedSize.toStdString();
-                    return;
-                }
+        bool cacheValid = size_cache_file.exists();
+        for (const auto& root : roots) {
+            QString rootPath;
+            Common::FS::PathToQString(rootPath, root);
+            if (QFileInfo(rootPath).lastModified() > cacheInfo.lastModified()) {
+                cacheValid = false;
             }
         }
 
-        // Cache is invalid or does not exist; calculate size
-        if (Core::FileSys::IsZArchiveFile(game.path)) {
-            total = static_cast<qint64>(Core::FileSys::GetGameRootSize(game.path));
-        }
-        while (it.hasNext()) {
-            it.next();
-            total += it.fileInfo().size();
+        if (cacheValid && size_cache_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            QTextStream in(&size_cache_file);
+            const QString cachedSize = in.readLine();
+            size_cache_file.close();
+            if (!cachedSize.isEmpty()) {
+                game.size = cachedSize.toStdString();
+                return;
+            }
         }
 
+        qint64 total = 0;
+        for (const auto& root : roots) {
+            total += static_cast<qint64>(Core::FileSys::GetGameRootSize(root));
+        }
         game.size = FormatSize(total).toStdString();
 
-        // Save new cache
         if (size_cache_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
             QTextStream out(&size_cache_file);
             out << QString::fromStdString(game.size) << "\n";

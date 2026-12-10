@@ -139,8 +139,10 @@ void MntPoints::Mount(const std::filesystem::path& host_folder, const std::strin
     };
     // check for mods , updates,patch
     if (eligible_for_overlays) {
-        if (auto mods = probe_overlay(host_folder, "-mods")) {
-            stack.push_back(std::move(mods));
+        if (enable_mods) {
+            if (auto mods = probe_overlay(host_folder, "-mods")) {
+                stack.push_back(std::move(mods));
+            }
         }
         if (!ignore_game_patches) {
             auto patch = probe_overlay(host_folder, "-UPDATE");

@@ -42,6 +42,7 @@
 #include <QTabWidget>
 #include "common/path_util.h"
 #include "core/file_sys/fs.h"
+#include "core/file_sys/ifile.h"
 #include "mod_manager_dialog.h"
 #include "mod_tracker.h"
 #include "nexus_mods_api.h"
@@ -58,14 +59,13 @@ ModManagerDialog::ModManagerDialog(const QString& gamePath, const QString& gameS
     setMinimumSize(900, 700);
     resize(1200, 800);
 
-    QString baseGamePath = gamePath;
-    QString updatePath = gamePath + "-UPDATE";
-    QString patchPath = gamePath + "-patch";
+    Common::FS::PathToQString(
+        overlayBase, Core::FileSys::StripZArchiveExtension(Common::FS::PathFromQString(gamePath)));
 
     if (!Core::FileSys::MntPoints::manual_mods_path.empty()) {
         overlayRoot = QString::fromStdString(Core::FileSys::MntPoints::manual_mods_path.string());
     } else {
-        overlayRoot = findModFolder(gamePath);
+        overlayRoot = findModFolder(overlayBase);
     }
     cleanupOverlayRootIfEmpty();
 
@@ -1048,11 +1048,11 @@ void ModManagerDialog::scanActiveMods() {
 }
 
 bool ModManagerDialog::modMatchesGame(const std::filesystem::path& modPath) const {
-    const std::filesystem::path basePath{gamePath.toStdString()};
+    const auto backend = Core::FileSys::OpenGameBackend(Common::FS::PathFromQString(gamePath));
+    if (!backend)
+        return false;
 
     std::error_code ec;
-    if (!std::filesystem::exists(basePath, ec))
-        return false;
 
     std::filesystem::recursive_directory_iterator it(
         modPath, std::filesystem::directory_options::skip_permission_denied, ec);
@@ -1068,7 +1068,7 @@ bool ModManagerDialog::modMatchesGame(const std::filesystem::path& modPath) cons
         if (rel.empty())
             continue;
 
-        if (std::filesystem::exists(basePath / rel, ec))
+        if (backend->Exists(rel.generic_string()))
             return true;
     }
 
@@ -1083,13 +1083,13 @@ QString ModManagerDialog::resolveOriginalFile(const QString& rel) const {
     } else {
         QStringList modSuffixes = {"-mods", "-MODS", "-Mods"};
         for (const QString& suffix : modSuffixes) {
-            searchOrder << (gamePath + suffix);
+            searchOrder << (overlayBase + suffix);
         }
     }
 
-    searchOrder << (gamePath + "-patch");
+    searchOrder << (overlayBase + "-patch");
 
-    searchOrder << (gamePath + "-UPDATE");
+    searchOrder << (overlayBase + "-UPDATE");
 
     searchOrder << gamePath;
 
@@ -1448,11 +1448,11 @@ QString ModManagerDialog::resolveOriginalFolderForRestore(const QString& rel) co
     else {
         QStringList modSuffixes = {"-mods", "-MODS", "-Mods"};
         for (const QString& suffix : modSuffixes) {
-            searchOrder << (gamePath + suffix);
+            searchOrder << (overlayBase + suffix);
         }
     }
-    searchOrder << (gamePath + "-patch");
-    searchOrder << (gamePath + "-UPDATE");
+    searchOrder << (overlayBase + "-patch");
+    searchOrder << (overlayBase + "-UPDATE");
     searchOrder << gamePath;
 
     for (const QString& base : searchOrder) {

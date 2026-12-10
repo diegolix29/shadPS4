@@ -255,6 +255,7 @@ private:
     void CreateDockWindows(bool newDock);
     void CreateConsoleShelf();
     void SetConsoleShelfMode(bool enabled);
+    void UpdateShelfWindowChrome();
     void HandleShelfSystemAction(ShelfSystemAction action);
     void LoadGameLists();     // rescans the game folders, then PopulateGameViews
     void PopulateGameViews(); // refills list/grid from the loaded games, no disk access
@@ -363,6 +364,7 @@ protected:
         }
     }
     void resizeEvent(QResizeEvent* event) override;
+    void changeEvent(QEvent* event) override;
     bool use_for_all_queued = false;
 };
 
