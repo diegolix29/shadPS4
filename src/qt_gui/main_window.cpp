@@ -55,6 +55,7 @@
 #include "kbm_gui.h"
 #include "main_window.h"
 #include "settings_dialog.h"
+#include "shelf_theme_dialog.h"
 
 #ifdef ENABLE_DISCORD_RPC
 #include "common/discord_rpc_handler.h"
@@ -258,6 +259,7 @@ bool MainWindow::Init() {
     SetLastUsedTheme();
     SetLastIconSizeBullet();
     toggleColorFilter();
+    CreateConsoleShelf();
 
     setMinimumSize(590, 455);
     std::string window_title = "";
@@ -446,6 +448,7 @@ void MainWindow::FinishInitWithGames(std::chrono::steady_clock::time_point start
     if (Config::HubMenuUI()) {
         m_hubMenu->toggle();
     }
+    m_shelf->rebuild();
     ApplyLastUsedStyle();
 
     const auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -682,6 +685,106 @@ void MainWindow::restoreHubFocus() {
         m_hubMenu->activateWindow();
         m_hubMenu->setFocus(Qt::OtherFocusReason);
     }
+    restoreShelfFocus();
+}
+
+void MainWindow::restoreShelfFocus() {
+    if (m_shelf && m_shelf->isVisible()) {
+        m_shelf->restoreFocus();
+    }
+}
+
+void MainWindow::CreateConsoleShelf() {
+    m_shelf = new ConsoleShelf(m_game_info, m_compat_info, m_ipc_client, centralWidget());
+
+    connect(m_shelf, &ConsoleShelf::launchRequested, this,
+            [this](int index, const QStringList& args) { StartGameByIndex(index, args); });
+    connect(m_shelf, &ConsoleShelf::gameConfigRequested, this,
+            &MainWindow::onHubMenuGameConfigRequested);
+    connect(m_shelf, &ConsoleShelf::cheatsRequested, this, &MainWindow::onOpenCheatsRequested);
+    connect(m_shelf, &ConsoleShelf::modsRequested, this,
+            &MainWindow::onHubMenuOpenModsManagerRequested);
+    connect(m_shelf, &ConsoleShelf::deleteShaderCacheRequested, this, [this](int index) {
+        onDeleteShaderCacheRequested(index);
+        restoreShelfFocus();
+    });
+    connect(m_shelf, &ConsoleShelf::systemActionRequested, this,
+            &MainWindow::HandleShelfSystemAction);
+
+    m_consoleShelfAct = new QAction(tr("Console Shelf"), this);
+    m_consoleShelfAct->setCheckable(true);
+    ui->menuView->insertAction(ui->showGameListAct, m_consoleShelfAct);
+    connect(m_consoleShelfAct, &QAction::triggered, this, &MainWindow::SetConsoleShelfMode);
+
+    for (QAction* classicMode : {ui->setlistModeListAct, ui->setlistModeGridAct, ui->setlistElfAct,
+                                 ui->setlistModeCinematicAct}) {
+        connect(classicMode, &QAction::triggered, this, [this]() { SetConsoleShelfMode(false); });
+    }
+
+    SetConsoleShelfMode(Config::getConsoleShelfUI());
+}
+
+void MainWindow::SetConsoleShelfMode(bool enabled) {
+    if (!m_shelf) {
+        return;
+    }
+    m_consoleShelfAct->setChecked(enabled);
+    if (enabled) {
+        m_shelf->showShelf();
+    } else {
+        m_shelf->hideShelf();
+    }
+    if (Config::getConsoleShelfUI() != enabled) {
+        Config::setConsoleShelfUI(enabled);
+        Config::saveMainWindow(Common::FS::GetUserPath(Common::FS::PathType::UserDir) /
+                               "config.toml");
+    }
+}
+
+void MainWindow::HandleShelfSystemAction(ShelfSystemAction action) {
+    switch (action) {
+    case ShelfSystemAction::Settings:
+        openSettingsWindow();
+        break;
+    case ShelfSystemAction::Themes: {
+        ShelfThemeDialog dialog(this);
+        connect(&dialog, &ShelfThemeDialog::themeChanged, m_shelf, &ConsoleShelf::reloadTheme);
+        dialog.exec();
+        break;
+    }
+    case ShelfSystemAction::Controllers:
+        ui->controllerButton->click();
+        break;
+    case ShelfSystemAction::Keyboard:
+        ui->keyboardButton->click();
+        break;
+    case ShelfSystemAction::Hotkeys:
+        openHotkeysWindow();
+        break;
+    case ShelfSystemAction::InstallPkg:
+        ui->installPkgButton->click();
+        break;
+    case ShelfSystemAction::Refresh:
+        RefreshGameTable();
+        break;
+    case ShelfSystemAction::Fullscreen:
+        if (isFullScreen()) {
+            showNormal();
+        } else {
+            showFullScreen();
+        }
+        break;
+    case ShelfSystemAction::ClassicUi:
+        SetConsoleShelfMode(false);
+        return;
+    case ShelfSystemAction::StopGame:
+        StopGame();
+        break;
+    case ShelfSystemAction::RestartGame:
+        RestartGame();
+        break;
+    }
+    restoreShelfFocus();
 }
 
 void MainWindow::openHotkeysWindow() {
@@ -3095,6 +3198,9 @@ void MainWindow::RefreshGameTable() {
     m_game_list_frame->PopulateGameList();
     m_game_grid_frame->clearContents();
     m_game_grid_frame->PopulateGameGrid(m_game_info->m_games, false);
+    if (m_shelf) {
+        m_shelf->rebuild();
+    }
     statusBar->clearMessage();
     int numGames = m_game_info->m_games.size();
     QString statusMessage = tr("Games: ") + QString::number(numGames);
@@ -4219,6 +4325,10 @@ void MainWindow::handleGamepadEvents() {
 
     // Don't process gamepad GUI navigation if main window is not focused
     if (!isActiveWindow()) {
+        return;
+    }
+
+    if (m_shelf && m_shelf->isVisible()) {
         return;
     }
 

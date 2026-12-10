@@ -23,6 +23,7 @@
 #include "common/config.h"
 #include "common/path_util.h"
 #include "compatibility_info.h"
+#include "console_shelf.h"
 #include "core/file_format/psf.h"
 #include "core/file_sys/fs.h"
 #include "core/ipc/ipc_client.h"
@@ -193,6 +194,7 @@ public:
     void forwardGamepadButton(int sdlButton);
     void restoreBigPictureFocus();
     void restoreHubFocus();
+    void restoreShelfFocus();
     void openHotkeysWindow();
     void StartGameByIndex(int index, QStringList args);
     void toggleColorFilter();
@@ -251,6 +253,9 @@ private:
     void toggleFullscreen();
     void CreateRecentGameActions();
     void CreateDockWindows(bool newDock);
+    void CreateConsoleShelf();
+    void SetConsoleShelfMode(bool enabled);
+    void HandleShelfSystemAction(ShelfSystemAction action);
     void LoadGameLists();     // rescans the game folders, then PopulateGameViews
     void PopulateGameViews(); // refills list/grid from the loaded games, no disk access
     void StartInitialGameLoad(std::chrono::steady_clock::time_point start);
@@ -303,6 +308,8 @@ private:
     std::unique_ptr<Frontend::WindowSDL> m_sdlWindow;
 
     QWidget* m_list_container = nullptr;
+    ConsoleShelf* m_shelf = nullptr;
+    QAction* m_consoleShelfAct = nullptr;
     QWidget* m_grid_container = nullptr;
 
     QLabel* m_bootIconsLabel = nullptr;

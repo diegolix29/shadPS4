@@ -224,6 +224,10 @@ static ConfigEntry<bool> separateupdatefolder(false);
 static ConfigEntry<bool> screenTipDisable(false);
 static ConfigEntry<bool> fpsLimiterEnabled(false);
 static std::string guiStyle = "Fusion";
+static bool consoleShelfUI = true;
+static std::string shelfTheme = "";
+static std::string shelfThemeIndexUrl =
+    "https://raw.githubusercontent.com/diegolix29/shadps4-shelf-themes/main/index.xml";
 static std::string g_customBackgroundImage;
 static ConfigEntry<bool> firstBootHandled(false);
 static std::string version_path;
@@ -728,6 +732,30 @@ std::string getGuiStyle() {
 
 void setGuiStyle(const std::string& style) {
     guiStyle = style;
+}
+
+bool getConsoleShelfUI() {
+    return consoleShelfUI;
+}
+
+void setConsoleShelfUI(bool enable) {
+    consoleShelfUI = enable;
+}
+
+std::string getShelfTheme() {
+    return shelfTheme;
+}
+
+void setShelfTheme(const std::string& name) {
+    shelfTheme = name;
+}
+
+std::string getShelfThemeIndexUrl() {
+    return shelfThemeIndexUrl;
+}
+
+void setShelfThemeIndexUrl(const std::string& url) {
+    shelfThemeIndexUrl = url;
 }
 
 void setVersionPath(const std::string& path) {
@@ -2190,6 +2218,10 @@ static void LoadImpl(const std::filesystem::path& path, bool is_game_specific) {
 
         mw_themes = toml::find_or<int>(gui, "theme", 0);
         guiStyle = toml::find_or<std::string>(gui, "guiStyle", "");
+        consoleShelfUI = toml::find_or<bool>(gui, "consoleShelfUI", true);
+        shelfTheme = toml::find_or<std::string>(gui, "shelfTheme", "");
+        shelfThemeIndexUrl =
+            toml::find_or<std::string>(gui, "shelfThemeIndexUrl", shelfThemeIndexUrl);
         version_path = toml::find_or<std::string>(gui, "version_path", "");
 
         m_window_size_W = toml::find_or<int>(gui, "mw_width", 1280);
@@ -2767,6 +2799,9 @@ static void SaveImpl(const std::filesystem::path& path, bool is_game_specific) {
     data["GUI"]["recentFiles"] = m_recent_files;
     data["GUI"]["launcher_boot"] = launcher_boot;
     data["GUI"]["guiStyle"] = guiStyle;
+    data["GUI"]["consoleShelfUI"] = consoleShelfUI;
+    data["GUI"]["shelfTheme"] = shelfTheme;
+    data["GUI"]["shelfThemeIndexUrl"] = shelfThemeIndexUrl;
     data["GUI"]["version_path"] = version_path;
     toml::value toolbar_map = toml::table{};
     for (const auto& [name, visible] : toolbar_visibility_settings) {
@@ -2835,6 +2870,9 @@ void saveMainWindow(const std::filesystem::path& path) {
     data["GUI"]["enableColorFilter"] = enableColorFilter.get();
     data["GUI"]["launcher_boot"] = launcher_boot;
     data["GUI"]["guiStyle"] = guiStyle;
+    data["GUI"]["consoleShelfUI"] = consoleShelfUI;
+    data["GUI"]["shelfTheme"] = shelfTheme;
+    data["GUI"]["shelfThemeIndexUrl"] = shelfThemeIndexUrl;
     data["GUI"]["version_path"] = version_path;
     toml::value toolbar_map = toml::table{};
     for (const auto& [name, visible] : toolbar_visibility_settings) {

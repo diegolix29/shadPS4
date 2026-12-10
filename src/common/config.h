@@ -170,6 +170,12 @@ bool getEnableAutoBackup();
 
 void setGuiStyle(const std::string& style);
 std::string getGuiStyle();
+bool getConsoleShelfUI();
+void setConsoleShelfUI(bool enable);
+std::string getShelfTheme();
+void setShelfTheme(const std::string& name);
+std::string getShelfThemeIndexUrl();
+void setShelfThemeIndexUrl(const std::string& url);
 std::string getVersionPath();
 void setVersionPath(const std::string& path);
 bool getBootLauncher();

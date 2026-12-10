@@ -1,0 +1,102 @@
+<!--
+SPDX-FileCopyrightText: 2026 shadPS4 Emulator Project
+SPDX-License-Identifier: GPL-2.0-or-later
+-->
+
+# Console Shelf themes
+
+The Console Shelf (the default home view) draws an animated background described by a
+`theme.xml` file. Themes live in `<user dir>/custom_themes/shelf/<folder>/` and can be downloaded
+from a catalog inside the app (top row **Themes**).
+
+## theme.xml
+
+```xml
+<shelfTheme name="Aurora" author="you" version="1">
+  <!-- Colors accept #RRGGBB, #RRGGBBAA or Qt color names. -->
+  <colors accent="#3d8bff" text="#ffffff" subtext="#b0c4de" panel="#00000096"/>
+
+  <!-- Layers are painted in order, first one at the back. -->
+  <background>
+    <layer type="gradient" from="#0a1030" to="#1e3a6e" angle="70"/>
+    <layer type="image" src="stars.png" scroll-x="12" scroll-y="0" opacity="0.6"/>
+    <layer type="video" src="loop.mp4" loop="true" opacity="0.8"/>
+    <layer type="shader" src="background.glsl" scale="0.5"/>
+    <layer type="gameart" opacity="0.45" blur="8"/>
+    <layer type="waves" color="#78b4ff" count="4" amplitude="36" speed="0.25" opacity="0.18"/>
+    <layer type="particles" color="#c8e1ff" count="70" size="1.5-4.5" speed="8-28"
+           direction="up" opacity="0.55"/>
+    <layer type="vignette" opacity="0.7"/>
+  </background>
+
+  <music src="music.mp3" volume="0.3"/>
+  <sounds navigate="move.wav" accept="ok.wav" back="back.wav"/>
+</shelfTheme>
+```
+
+| Layer       | Attributes                                                                    |
+|-------------|-------------------------------------------------------------------------------|
+| `gradient`  | `from`, `to`, `angle` (degrees)                                               |
+| `image`     | `src`; `scroll-x`/`scroll-y` in px/s tile and scroll it, otherwise it covers the screen |
+| `video`     | `src`, `loop`                                                                 |
+| `shader`    | `src` (a `.glsl` file), `scale` (0.1-1, render resolution; default 0.5)      |
+| `gameart`   | `blur`; shows the selected game's `pic1.png` with a crossfade                 |
+| `waves`     | `color`, `count` (1-12), `amplitude`, `speed`                                 |
+| `particles` | `color`, `count`, `size` and `speed` as `min-max`, `direction` = up, down, left, right or float |
+| `vignette`  | none                                                                          |
+
+Every layer accepts `opacity` (0-1). Paths are relative to the theme folder. Sounds must be WAV.
+An optional `preview.png` in the folder is shown in the theme list.
+
+## Shader layers
+
+A shader layer runs Shadertoy-style GLSL: write `void mainImage(out vec4 fragColor, in vec2 fragCoord)`.
+Most single-pass shaders from shadertoy.com work after pasting. Available inputs:
+
+| Uniform | Meaning |
+|---------|---------|
+| `iResolution`, `iTime`, `iTimeDelta`, `iFrameRate`, `iFrame`, `iMouse`, `iDate` | Same as Shadertoy |
+| `iChannel0` | The selected game's background art (`pic1.png`); black if the game has none |
+| `iChannel1`-`iChannel3` | Black (Shadertoy buffers and keyboard input are not supported) |
+| `iAccent` | The theme accent colour as `vec3` |
+| `iSelection` | Index of the selected game, handy for transitions |
+
+The emulator compiles it as GLSL 3.30 core (or ES 3.00), so use `texture()`, not `texture2D()`.
+A shader that fails to compile is skipped and the error is written to the log.
+
+`documents/shelf-theme-generator/index.html` is a Shadertoy-like editor for all of this: live preview
+with the shelf drawn over it, layer controls, presets, and a **Download theme .zip** button.
+
+## Catalog
+
+The catalog URL (editable in the Themes dialog) points to an XML index:
+
+```xml
+<shelfThemes>
+  <theme name="Aurora" author="you" version="1"
+         description="Northern lights with slow waves"
+         preview="previews/aurora.png"
+         url="themes/aurora.zip"/>
+</shelfThemes>
+```
+
+`url` and `preview` may be absolute or relative to the catalog URL. The zip must contain a
+`theme.xml`, either at its root or inside one folder.
+
+## Controls
+
+| Action                  | Controller          | Keyboard          |
+|-------------------------|---------------------|-------------------|
+| Move                    | D-pad / left stick  | Arrow keys        |
+| Play / select           | Cross               | Enter, Space      |
+| Back                    | Circle              | Esc, Backspace    |
+| Game options menu       | OPTIONS             | Menu key, right click |
+| Game settings           | Triangle            | F2                |
+| Patches & cheats        | Square              | F3                |
+| Global settings         | SHARE / touchpad    | F1                |
+| Jump 6 games            | L1 / R1             | Page Up / Down    |
+
+Cross and Circle follow the X/O swap setting. In dialogs and menus the controller works too:
+the D-pad moves focus, Cross activates, Circle closes, and L1/R1 switch tabs.
+The classic list and grid views are under **View > Console Shelf** (uncheck it) or
+**View > Game List Mode**.

@@ -1502,6 +1502,18 @@ set(QT_GUI src/qt_gui/about_dialog.cpp
            src/qt_gui/games_menu.h
            src/qt_gui/hub_menu_widget.h
            src/qt_gui/hub_menu_widget.cpp
+           src/qt_gui/console_shelf.cpp
+           src/qt_gui/console_shelf.h
+           src/qt_gui/gamepad_navigator.cpp
+           src/qt_gui/gamepad_navigator.h
+           src/qt_gui/shelf_background.cpp
+           src/qt_gui/shelf_background.h
+           src/qt_gui/shelf_shader.cpp
+           src/qt_gui/shelf_shader.h
+           src/qt_gui/shelf_theme.cpp
+           src/qt_gui/shelf_theme.h
+           src/qt_gui/shelf_theme_dialog.cpp
+           src/qt_gui/shelf_theme_dialog.h
            src/qt_gui/game_cinematic_frame.h
            src/qt_gui/game_cinematic_frame.cpp
            src/qt_gui/game_directory_dialog.cpp
