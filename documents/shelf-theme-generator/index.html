@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<!--
+SPDX-FileCopyrightText: 2026 shadPS4 Emulator Project
+SPDX-License-Identifier: GPL-2.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shelf theme generator</title>
+<meta name="claude:search" content="A Shadertoy-style editor for building animated console shelf themes for the shadPS4 emulator. Write a GLSL mainImage shader, stack gradient, particle, wave, game art and vignette layers, and watch a live preview with the shelf's game row drawn over it. Export a ready-to-install theme zip with theme.xml, the shader and a preview image.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work tool, a shader IDE for theme makers
+   IDEA Shadertoy's editor: live canvas left, code right, transport bar under the canvas
+   PICTURE the running preview with the shelf UI drawn on top, as it looks in the emulator
+   COLOUR fixed night palette: ink-black ground, graphite panels, shelf blue accent, red for errors
+   TYPE Inter for UI, JetBrains Mono for code
+   LAYOUT laptop: preview+layers column | editor column; phone: preview, transport, editor, layers */
+:root{color-scheme:dark;--bg:#0b0d11;--panel:#151920;--panel2:#1c212a;--line:#2a313c;--ink:#e8edf3;--dim:#9aa6b4;--acc:#3d8bff;--err:#ff5d5d;--ok:#4cd28a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:12px max(2vw,16px);border-bottom:1px solid var(--line)}
+h1{font-size:20px;font-weight:600;margin:0;letter-spacing:-.01em}
+header p{margin:0;color:var(--dim);font-size:14px;flex:1 1 280px}
+.btn{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:40px;cursor:pointer}
+.btn:hover{border-color:var(--acc)}
+.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+main{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;padding:16px max(2vw,16px)}
+.col{display:flex;flex-direction:column;gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.stage{position:relative;aspect-ratio:16/9;border-radius:12px 12px 0 0;overflow:hidden;background:#000}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+#gl{visibility:hidden}
+.transport{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-top:1px solid var(--line)}
+.transport .stat{font:13px 'JetBrains Mono',monospace;color:var(--dim);white-space:nowrap}
+.transport label{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--dim)}
+.spacer{flex:1}
+.ed{display:flex;flex-direction:column;min-height:560px;height:calc(100svh - 120px)}
+.tabs{display:flex;gap:4px;padding:8px 8px 0;border-bottom:1px solid var(--line);flex-wrap:wrap;align-items:end}
+.tab{background:none;border:1px solid transparent;border-bottom:0;border-radius:8px 8px 0 0;padding:8px 14px;cursor:pointer;color:var(--dim)}
+.tab[aria-selected=true]{background:var(--panel2);border-color:var(--line);color:var(--ink)}
+.tabs select{margin:0 0 6px auto;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:36px}
+.code{position:relative;flex:1;display:flex;overflow:hidden;background:#0f1218;font:14px/1.55 'JetBrains Mono',monospace}
+.gutter{padding:12px 8px 12px 12px;text-align:right;color:#56606d;user-select:none;white-space:pre;overflow:hidden;min-width:3.2em}
+.gutter .bad{color:var(--err);font-weight:600}
+textarea.src{flex:1;resize:none;border:0;background:transparent;padding:12px;white-space:pre;overflow:auto;tab-size:4;outline:none;line-height:1.55;font:inherit}
+.log{border-top:1px solid var(--line);padding:8px 12px;font:13px/1.5 'JetBrains Mono',monospace;max-height:120px;overflow:auto;white-space:pre-wrap;color:var(--ok)}
+.log.bad{color:var(--err)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px;border-top:1px solid var(--line)}
+.sec{padding:14px}
+.sec h2{font-size:16px;font-weight:600;margin:0 0 10px}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:10px}
+.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--dim)}
+.f input,.f select{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:38px;color:var(--ink);font-size:15px}
+.f input[type=color]{padding:2px;height:38px}
+.f input[type=range]{padding:0;accent-color:var(--acc);min-height:28px;border:0;background:none}
+.f output{color:var(--ink);font:12px 'JetBrains Mono',monospace}
+.layer{border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px;background:var(--panel2)}
+.lh{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.lh strong{flex:1;font-weight:600;text-transform:capitalize}
+.ic{width:34px;height:34px;min-height:34px;padding:0;border-radius:8px}
+.add{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.note{font-size:13px;color:var(--dim);margin:8px 0 0}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 16px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}.ed{height:70svh}.col.right{order:2}#layersCard{order:3}}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Shelf theme generator</h1>
+  <p>Write a Shadertoy-style shader, stack layers, and export a theme zip for the shadPS4 console shelf.</p>
+  <button class="btn" id="exportCatalog">Copy catalog entry</button>
+  <button class="btn primary" id="exportZip">Download theme .zip</button>
+</header>
+<main>
+  <div class="col">
+    <section class="card">
+      <div class="stage" id="stage"><canvas id="gl"></canvas><canvas id="view"></canvas></div>
+      <div class="transport">
+        <button class="btn ic" id="play" aria-label="Pause">&#10074;&#10074;</button>
+        <button class="btn ic" id="rewind" aria-label="Restart time">&#8634;</button>
+        <span class="stat" id="time">0.00s</span>
+        <span class="stat" id="fps">-- fps</span>
+        <span class="spacer"></span>
+        <label><input type="checkbox" id="mock" checked> Shelf overlay</label>
+        <label class="btn" style="padding:6px 10px">Test game art<input type="file" id="artFile" accept="image/*" hidden></label>
+      </div>
+    </section>
+    <section class="card sec" id="layersCard">
+      <h2>Theme</h2>
+      <div class="fields">
+        <label class="f">Name<input id="tName" value="Aurora Night"></label>
+        <label class="f">Author<input id="tAuthor" value=""></label>
+        <label class="f">Version<input id="tVersion" value="1"></label>
+        <label class="f">Accent<input type="color" id="cAccent" value="#3d8bff"></label>
+        <label class="f">Text<input type="color" id="cText" value="#ffffff"></label>
+        <label class="f">Subtext<input type="color" id="cSub" value="#b0c4de"></label>
+        <label class="f">Panel<input type="color" id="cPanel" value="#000000"></label>
+        <label class="f">Panel opacity <output id="oPanel">0.59</output><input type="range" id="aPanel" min="0" max="1" step="0.01" value="0.59"></label>
+      </div>
+      <h2 style="margin-top:18px">Layers <span style="color:var(--dim);font-weight:400;font-size:14px">painted top to bottom, first is the back</span></h2>
+      <div id="layers"></div>
+      <div class="add" id="addBar"></div>
+      <p class="note">The shader gets iTime, iResolution, iMouse, iDate, iFrame, iChannel0 (the selected game's background art), iAccent (theme accent) and iSelection (selected game index).</p>
+    </section>
+  </div>
+  <div class="col right">
+    <section class="card ed">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" aria-selected="true" id="tabShader">Shader</button>
+        <button class="tab" role="tab" aria-selected="false" id="tabXml">theme.xml</button>
+        <select id="preset" aria-label="Load a preset shader"></select>
+      </div>
+      <div class="code">
+        <div class="gutter" id="gutter"></div>
+        <textarea class="src" id="src" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Shader code"></textarea>
+      </div>
+      <div class="log" id="log">Compiled.</div>
+      <div class="bar">
+        <button class="btn primary" id="compile">Compile (Alt+Enter)</button>
+        <label class="btn">Open .glsl<input type="file" id="glslFile" accept=".glsl,.frag,.txt" hidden></label>
+        <button class="btn" id="copyCode">Copy</button>
+      </div>
+    </section>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const PRESETS = {
+  'Aurora ribbons': `// Aurora ribbons tinted by the theme accent (iAccent)
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution.xy;
+    vec3 col = mix(vec3(0.01, 0.02, 0.06), vec3(0.03, 0.08, 0.18), uv.y);
+    for (int i = 0; i < 4; i++) {
+        float fi = float(i);
+        float y = 0.55 + 0.04 * fi + 0.06 * sin(uv.x * 3.0 + iTime * 0.25 + fi * 1.7)
+                + 0.03 * sin(uv.x * 9.0 - iTime * 0.4 + fi);
+        float band = exp(-pow((uv.y - y) * 18.0, 2.0));
+        vec3 tint = mix(iAccent, vec3(0.3, 1.0, 0.7), fi / 3.0);
+        col += tint * band * (0.35 + 0.25 * sin(uv.x * 20.0 + iTime + fi));
+    }
+    float star = step(0.997, hash(floor(fragCoord / 2.0)));
+    col += star * (0.5 + 0.5 * sin(iTime * 3.0 + hash(fragCoord) * 6.28)) * uv.y;
+    fragColor = vec4(col, 1.0);
+}`,
+  'Synthwave grid': `// Retro sun over a scrolling neon grid
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = (fragCoord - 0.5 * iResolution.xy) / iResolution.y;
+    vec3 col = mix(vec3(0.05, 0.0, 0.12), vec3(0.45, 0.05, 0.35), clamp(uv.y + 0.5, 0.0, 1.0));
+    vec2 sp = uv - vec2(0.0, 0.12);
+    float sun = smoothstep(0.26, 0.25, length(sp));
+    float cut = clamp(step(0.0, sin(sp.y * 80.0 + iTime * 2.0)) + step(0.05, sp.y), 0.0, 1.0);
+    vec3 sunCol = mix(vec3(1.0, 0.3, 0.5), vec3(1.0, 0.85, 0.3), sp.y * 2.0 + 0.5);
+    col = mix(col, sunCol, sun * cut);
+    if (uv.y < -0.05) {
+        float z = 0.35 / (-uv.y - 0.03);
+        vec2 g = vec2(uv.x * z, z + iTime * 1.5);
+        vec2 f = abs(fract(g - 0.5) - 0.5) / fwidth(g);
+        float line = 1.0 - min(min(f.x, f.y), 1.0);
+        col = mix(vec3(0.02, 0.0, 0.05), iAccent * 1.4, line * clamp(2.0 / z, 0.0, 1.0));
+    }
+    fragColor = vec4(col, 1.0);
+}`,
+  'Plasma': `// Classic plasma pulled toward the accent colour
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution.y;
+    float t = iTime * 0.4;
+    float v = sin(uv.x * 4.0 + t) + sin((uv.y * 4.0 + t) * 0.8)
+            + sin((uv.x + uv.y) * 3.0 + t * 1.3) + sin(length(uv - vec2(0.9, 0.5)) * 6.0 - t * 2.0);
+    vec3 col = 0.5 + 0.5 * cos(v * 1.2 + vec3(0.0, 2.0, 4.0) + t);
+    fragColor = vec4(mix(col, iAccent, 0.35) * 0.6, 1.0);
+}`,
+  'Starfield': `// Layers of stars drifting toward the viewer
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = (fragCoord - 0.5 * iResolution.xy) / iResolution.y;
+    vec3 col = vec3(0.02, 0.03, 0.07);
+    for (int i = 0; i < 4; i++) {
+        float depth = fract(float(i) * 0.25 + iTime * 0.05);
+        float fade = depth * smoothstep(1.0, 0.9, depth);
+        vec2 p = uv * mix(20.0, 0.5, depth) + float(i) * 17.0;
+        vec2 id = floor(p);
+        vec2 gv = fract(p) - 0.5;
+        float n = hash(id);
+        float d = length(gv - (vec2(n, fract(n * 34.0)) - 0.5) * 0.8);
+        col += 0.02 / d * smoothstep(0.5, 0.2, d) * fade * mix(vec3(1.0), iAccent, fract(n * 10.0));
+    }
+    fragColor = vec4(col, 1.0);
+}`,
+  'Game art ripple': `// iChannel0 is the selected game's background art (pic1.png)
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution.xy;
+    vec2 c = uv - 0.5;
+    float r = max(length(c), 1e-3);
+    uv += c / r * 0.006 * sin(r * 40.0 - iTime * 2.0) * smoothstep(0.7, 0.0, r);
+    uv = 0.5 + (uv - 0.5) * (0.96 + 0.02 * sin(iTime * 0.2));
+    vec3 art = texture(iChannel0, uv).rgb;
+    vec3 col = art * 0.75 * smoothstep(0.95, 0.25, r) + iAccent * 0.08 * (1.0 - uv.y);
+    fragColor = vec4(col, 1.0);
+}`
+};
+
+const SCHEMA = {
+  shader: [['scale', 'range', 0.5, 0.1, 1, 0.05]],
+  gradient: [['from', 'color', '#0a1030'], ['to', 'color', '#1e3a6e'], ['angle', 'range', 70, 0, 360, 1]],
+  image: [['file', 'file', ''], ['scroll-x', 'range', 0, -200, 200, 1], ['scroll-y', 'range', 0, -200, 200, 1]],
+  gameart: [['blur', 'range', 0, 0, 32, 1]],
+  waves: [['color', 'color', '#78b4ff'], ['count', 'range', 4, 1, 12, 1], ['amplitude', 'range', 36, 0, 120, 1], ['speed', 'range', 0.25, 0, 2, 0.05]],
+  particles: [['color', 'color', '#c8e1ff'], ['count', 'range', 70, 1, 300, 1], ['size-min', 'range', 1.5, 0.5, 12, 0.5], ['size-max', 'range', 4.5, 0.5, 16, 0.5], ['speed-min', 'range', 8, 0, 200, 1], ['speed-max', 'range', 28, 0, 300, 1], ['direction', 'select', 'up', ['up', 'down', 'left', 'right', 'float']]],
+  vignette: []
+};
+const OPACITY = { shader: 1, gradient: 1, image: 0.6, gameart: 0.45, waves: 0.18, particles: 0.55, vignette: 0.7 };
+
+function makeLayer(type) {
+  const l = { type, opacity: OPACITY[type], id: Math.random().toString(36).slice(2) };
+  for (const [k, , d] of SCHEMA[type]) l[k] = d;
+  return l;
+}
+
+let layers = [makeLayer('shader'), makeLayer('particles'), makeLayer('vignette')];
+let code = PRESETS['Aurora ribbons'];
+const images = {};
+
+const saved = (() => { try { return JSON.parse(localStorage.getItem('shelf-gen-v1') || 'null'); } catch { return null; } })();
+if (saved) {
+  code = saved.code || code;
+  layers = (saved.layers || layers).filter(l => SCHEMA[l.type] && l.type !== 'image');
+  for (const id of ['tName', 'tAuthor', 'tVersion', 'cAccent', 'cText', 'cSub', 'cPanel', 'aPanel']) if (saved[id] != null) $('#' + id).value = saved[id];
+}
+function persist() {
+  const data = { code, layers: layers.map(({ parts, ...l }) => l) };
+  for (const id of ['tName', 'tAuthor', 'tVersion', 'cAccent', 'cText', 'cSub', 'cPanel', 'aPanel']) data[id] = $('#' + id).value;
+  try { localStorage.setItem('shelf-gen-v1', JSON.stringify(data)); } catch {}
+}
+
+const toastEl = $('#toast');
+let toastTimer;
+function toast(msg) { toastEl.textContent = msg; toastEl.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), 2200); }
+
+/* ---------- WebGL shader ---------- */
+const glc = $('#gl');
+const gl = glc.getContext('webgl2', { preserveDrawingBuffer: true, premultipliedAlpha: false });
+const HEADER = `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec3 iResolution;
+uniform float iTime;
+uniform float iTimeDelta;
+uniform float iFrameRate;
+uniform int iFrame;
+uniform vec4 iMouse;
+uniform vec4 iDate;
+uniform vec3 iChannelResolution[4];
+uniform sampler2D iChannel0;
+uniform sampler2D iChannel1;
+uniform sampler2D iChannel2;
+uniform sampler2D iChannel3;
+uniform vec3 iAccent;
+uniform float iSelection;
+out vec4 shelf_FragColor;
+#line 1
+`;
+const FOOTER = `
+void main() {
+    vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
+    mainImage(color, gl_FragCoord.xy);
+    shelf_FragColor = vec4(color.rgb, 1.0);
+}`;
+const VERT = `#version 300 es
+void main() {
+    vec2 pos = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
+}`;
+let program = null, badLines = new Set();
+let artTex = null, blankTex = null, artW = 1, artH = 1;
+
+function compileShader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const log = gl.getShaderInfoLog(s); gl.deleteShader(s); throw new Error(log); }
+  return s;
+}
+function buildProgram() {
+  const log = $('#log');
+  if (!gl) { log.textContent = 'WebGL2 is not available in this browser, so the shader preview is off.'; log.classList.add('bad'); return; }
+  try {
+    const v = compileShader(gl.VERTEX_SHADER, VERT);
+    const f = compileShader(gl.FRAGMENT_SHADER, HEADER + code + FOOTER);
+    const p = gl.createProgram();
+    gl.attachShader(p, v); gl.attachShader(p, f); gl.linkProgram(p);
+    gl.deleteShader(v); gl.deleteShader(f);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    if (program) gl.deleteProgram(program);
+    program = p; badLines = new Set();
+    log.textContent = 'Compiled. Same code runs in the emulator (GLSL 3.30 / ES 3.00).';
+    log.classList.remove('bad');
+  } catch (e) {
+    const text = String(e.message || e).trim();
+    badLines = new Set([...text.matchAll(/ERROR:\s*\d+:(\d+)/g)].map(m => +m[1]));
+    log.textContent = text.replace(/\0/g, '');
+    log.classList.add('bad');
+  }
+  renderGutter();
+}
+function makeTex(source) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  if (source) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); }
+  else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); }
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+
+/* ---------- test game art (iChannel0 and gameart layer) ---------- */
+let art = document.createElement('canvas');
+function defaultArt() {
+  art.width = 960; art.height = 540;
+  const c = art.getContext('2d');
+  const g = c.createLinearGradient(0, 0, 960, 540);
+  g.addColorStop(0, '#1b2a4a'); g.addColorStop(0.55, '#7a3b5e'); g.addColorStop(1, '#f0a35e');
+  c.fillStyle = g; c.fillRect(0, 0, 960, 540);
+  c.fillStyle = '#ffd38a'; c.beginPath(); c.arc(700, 190, 70, 0, 7); c.fill();
+  c.fillStyle = '#20182e';
+  c.beginPath(); c.moveTo(0, 540); c.lineTo(0, 380); c.lineTo(180, 290); c.lineTo(330, 370); c.lineTo(520, 250); c.lineTo(760, 390); c.lineTo(960, 320); c.lineTo(960, 540); c.fill();
+  c.fillStyle = '#0f0c18';
+  c.beginPath(); c.moveTo(0, 540); c.lineTo(0, 450); c.lineTo(260, 400); c.lineTo(480, 470); c.lineTo(720, 420); c.lineTo(960, 470); c.lineTo(960, 540); c.fill();
+}
+defaultArt();
+function uploadArt() {
+  if (!gl) return;
+  if (artTex) gl.deleteTexture(artTex);
+  artTex = makeTex(art); artW = art.width; artH = art.height;
+}
+if (gl) { blankTex = makeTex(null); uploadArt(); }
+$('#artFile').addEventListener('change', e => {
+  const file = e.target.files[0]; if (!file) return;
+  const img = new Image();
+  img.onload = () => { art = document.createElement('canvas'); art.width = img.naturalWidth; art.height = img.naturalHeight; art.getContext('2d').drawImage(img, 0, 0); uploadArt(); URL.revokeObjectURL(img.src); toast('Test game art loaded'); };
+  img.src = URL.createObjectURL(file);
+});
+
+/* ---------- editor ---------- */
+const src = $('#src'), gutter = $('#gutter');
+let tab = 'shader';
+function renderGutter() {
+  const n = (tab === 'shader' ? code : src.value).split('\n').length;
+  let out = '';
+  for (let i = 1; i <= n; i++) out += (badLines.has(i) && tab === 'shader' ? `<span class="bad">${i}</span>` : i) + '\n';
+  gutter.innerHTML = out;
+}
+src.addEventListener('scroll', () => { gutter.scrollTop = src.scrollTop; });
+let compileTimer;
+src.addEventListener('input', () => {
+  if (tab !== 'shader') return;
+  code = src.value; renderGutter(); persist();
+  clearTimeout(compileTimer); compileTimer = setTimeout(buildProgram, 700);
+});
+src.addEventListener('keydown', e => {
+  if (e.key === 'Tab' && tab === 'shader') {
+    e.preventDefault();
+    const s = src.selectionStart;
+    src.setRangeText('    ', s, src.selectionEnd, 'end');
+    src.dispatchEvent(new Event('input'));
+  } else if (e.key === 'Enter' && (e.altKey || e.ctrlKey)) { e.preventDefault(); buildProgram(); }
+});
+function setTab(t) {
+  tab = t;
+  $('#tabShader').setAttribute('aria-selected', t === 'shader');
+  $('#tabXml').setAttribute('aria-selected', t === 'xml');
+  src.readOnly = t === 'xml';
+  src.value = t === 'shader' ? code : buildXml();
+  renderGutter();
+}
+$('#tabShader').onclick = () => setTab('shader');
+$('#tabXml').onclick = () => setTab('xml');
+$('#compile').onclick = buildProgram;
+const presetSel = $('#preset');
+presetSel.innerHTML = '<option value="">Load preset...</option>' + Object.keys(PRESETS).map(k => `<option>${esc(k)}</option>`).join('');
+presetSel.onchange = () => {
+  if (!presetSel.value) return;
+  code = PRESETS[presetSel.value]; presetSel.value = '';
+  setTab('shader'); buildProgram(); persist();
+};
+$('#glslFile').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  code = await file.text(); setTab('shader'); buildProgram(); persist();
+});
+$('#copyCode').onclick = () => copy(tab === 'shader' ? code : buildXml(), tab === 'shader' ? 'Shader copied' : 'theme.xml copied');
+async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast('Copy was blocked; select the text and copy it'); } }
+
+/* ---------- layers UI ---------- */
+const layersEl = $('#layers');
+function renderLayers() {
+  layersEl.innerHTML = layers.map((l, i) => `
+    <div class="layer" data-i="${i}">
+      <div class="lh"><strong>${esc(l.type === 'gameart' ? 'game art' : l.type)}</strong>
+        <button class="btn ic" data-act="up" aria-label="Move back" ${i === 0 ? 'disabled' : ''}>&#8593;</button>
+        <button class="btn ic" data-act="down" aria-label="Move forward" ${i === layers.length - 1 ? 'disabled' : ''}>&#8595;</button>
+        <button class="btn ic" data-act="del" aria-label="Remove layer">&#10005;</button></div>
+      <div class="fields">
+        ${field(l, 'opacity', 'range', 0, 1, 0.01)}
+        ${SCHEMA[l.type].map(([k, kind, , a, b, c]) => field(l, k, kind, a, b, c)).join('')}
+      </div>
+    </div>`).join('');
+  $('#addBar').innerHTML = Object.keys(SCHEMA).filter(t => t !== 'shader' || !layers.some(l => l.type === 'shader'))
+    .map(t => `<button class="btn" data-add="${t}">+ ${t === 'gameart' ? 'game art' : t}</button>`).join('');
+  persist();
+}
+function field(l, k, kind, a, b, c) {
+  const id = `${l.id}-${k}`;
+  if (kind === 'color') return `<label class="f">${esc(k)}<input type="color" id="${id}" data-k="${k}" value="${esc(l[k])}"></label>`;
+  if (kind === 'select') return `<label class="f">${esc(k)}<select id="${id}" data-k="${k}">${a.map(o => `<option ${o === l[k] ? 'selected' : ''}>${o}</option>`).join('')}</select></label>`;
+  if (kind === 'file') return `<label class="f">image file<input type="file" id="${id}" data-k="${k}" accept="image/png,image/jpeg,image/webp"><output>${esc(l.file || 'none chosen')}</output></label>`;
+  return `<label class="f">${esc(k)} <output>${l[k]}</output><input type="range" id="${id}" data-k="${k}" min="${a}" max="${b}" step="${c}" value="${l[k]}"></label>`;
+}
+layersEl.addEventListener('input', e => {
+  const box = e.target.closest('.layer'); const k = e.target.dataset.k; if (!box || !k || e.target.type === 'file') return;
+  const l = layers[+box.dataset.i];
+  l[k] = e.target.type === 'range' ? +e.target.value : e.target.value;
+  const out = e.target.parentElement.querySelector('output'); if (out) out.textContent = e.target.value;
+  if (l.type === 'particles') l.parts = null;
+  persist();
+});
+layersEl.addEventListener('change', e => {
+  if (e.target.type !== 'file') return;
+  const l = layers[+e.target.closest('.layer').dataset.i];
+  const file = e.target.files[0]; if (!file) return;
+  const name = 'images/' + file.name.replace(/[^\w.\-]/g, '_');
+  const img = new Image();
+  img.onload = () => { images[name] = { img, file }; l.file = name; renderLayers(); };
+  img.src = URL.createObjectURL(file);
+});
+layersEl.addEventListener('click', e => {
+  const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
+  const i = +e.target.closest('.layer').dataset.i;
+  if (act === 'del') layers.splice(i, 1);
+  if (act === 'up' && i > 0) [layers[i - 1], layers[i]] = [layers[i], layers[i - 1]];
+  if (act === 'down' && i < layers.length - 1) [layers[i + 1], layers[i]] = [layers[i], layers[i + 1]];
+  renderLayers();
+});
+$('#addBar').addEventListener('click', e => {
+  const t = e.target.dataset.add; if (!t) return;
+  layers.push(makeLayer(t)); renderLayers();
+});
+for (const id of ['tName', 'tAuthor', 'tVersion', 'cAccent', 'cText', 'cSub', 'cPanel', 'aPanel'])
+  $('#' + id).addEventListener('input', () => { $('#oPanel').textContent = (+$('#aPanel').value).toFixed(2); persist(); if (tab === 'xml') setTab('xml'); });
+$('#oPanel').textContent = (+$('#aPanel').value).toFixed(2);
+
+/* ---------- theme.xml ---------- */
+const hex2 = v => Math.round(v * 255).toString(16).padStart(2, '0');
+function slug() { return ($('#tName').value.trim() || 'theme').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'theme'; }
+function buildXml() {
+  const a = (k, v) => ` ${k}="${esc(v)}"`;
+  const lines = layers.map(l => {
+    let s = `    <layer${a('type', l.type)}`;
+    if (l.type === 'shader') s += a('src', 'background.glsl') + a('scale', l.scale);
+    if (l.type === 'gradient') s += a('from', l.from) + a('to', l.to) + a('angle', l.angle);
+    if (l.type === 'image') { if (!l.file) return null; s += a('src', l.file); if (l['scroll-x'] || l['scroll-y']) s += a('scroll-x', l['scroll-x']) + a('scroll-y', l['scroll-y']); }
+    if (l.type === 'gameart' && l.blur) s += a('blur', l.blur);
+    if (l.type === 'waves') s += a('color', l.color) + a('count', l.count) + a('amplitude', l.amplitude) + a('speed', l.speed);
+    if (l.type === 'particles') s += a('color', l.color) + a('count', l.count) + a('size', `${l['size-min']}-${l['size-max']}`) + a('speed', `${l['speed-min']}-${l['speed-max']}`) + a('direction', l.direction);
+    return s + a('opacity', l.opacity) + '/>';
+  }).filter(Boolean);
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<shelfTheme${a('name', $('#tName').value.trim() || 'Untitled')}${a('author', $('#tAuthor').value.trim())}${a('version', $('#tVersion').value.trim() || '1')}>
+  <colors${a('accent', $('#cAccent').value)}${a('text', $('#cText').value)}${a('subtext', $('#cSub').value)}${a('panel', $('#cPanel').value + hex2(+$('#aPanel').value))}/>
+  <background>
+${lines.join('\n')}
+  </background>
+</shelfTheme>
+`;
+}
+
+/* ---------- compositor (mirrors the emulator's ShelfBackground) ---------- */
+const view = $('#view'), ctx = view.getContext('2d'), stage = $('#stage');
+let W = 0, H = 0, time = 0, last = performance.now(), playing = true, frame = 0, fpsAcc = 0, fpsN = 0;
+const mouse = { x: 0, y: 0 };
+new ResizeObserver(() => {
+  const r = stage.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 1.5);
+  W = view.width = Math.round(r.width * dpr); H = view.height = Math.round(r.height * dpr);
+  for (const l of layers) l.parts = null;
+}).observe(stage);
+stage.addEventListener('pointermove', e => { const r = stage.getBoundingClientRect(); mouse.x = (e.clientX - r.left) / r.width; mouse.y = (e.clientY - r.top) / r.height; });
+const rnd = (a, b) => a + Math.random() * (b - a);
+function seed(l) {
+  l.parts = Array.from({ length: l.count }, () => ({ x: rnd(0, W), y: rnd(0, H), s: rnd(l['size-min'], l['size-max']), v: rnd(l['speed-min'], l['speed-max']), p: rnd(0, 6.283) }));
+}
+function cover(img, iw, ih) {
+  const s = Math.max(W / iw, H / ih), w = iw * s, h = ih * s;
+  ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+}
+function rgba(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
+function renderShader(l, dt) {
+  if (!gl || !program) return false;
+  const w = Math.max(1, Math.round(W * l.scale)), h = Math.max(1, Math.round(H * l.scale));
+  if (glc.width !== w || glc.height !== h) { glc.width = w; glc.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.useProgram(program);
+  const u = n => gl.getUniformLocation(program, n);
+  const acc = parseInt($('#cAccent').value.slice(1), 16);
+  const d = new Date();
+  gl.uniform3f(u('iResolution'), w, h, 1);
+  gl.uniform1f(u('iTime'), time);
+  gl.uniform1f(u('iTimeDelta'), dt);
+  gl.uniform1f(u('iFrameRate'), dt > 0 ? 1 / dt : 60);
+  gl.uniform1i(u('iFrame'), frame);
+  gl.uniform4f(u('iMouse'), mouse.x * w, (1 - mouse.y) * h, 0, 0);
+  gl.uniform4f(u('iDate'), d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds());
+  gl.uniform3f(u('iAccent'), (acc >> 16) / 255, ((acc >> 8) & 255) / 255, (acc & 255) / 255);
+  gl.uniform1f(u('iSelection'), 2);
+  gl.uniform3fv(u('iChannelResolution'), [artW, artH, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  ['iChannel0', 'iChannel1', 'iChannel2', 'iChannel3'].forEach((n, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, i === 0 ? artTex : blankTex); gl.uniform1i(u(n), i); });
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  return true;
+}
+function paintLayer(l, dt) {
+  ctx.save();
+  ctx.globalAlpha = l.opacity;
+  if (l.type === 'shader') { if (renderShader(l, dt)) ctx.drawImage(glc, 0, 0, W, H); }
+  else if (l.type === 'gradient') {
+    const r = l.angle * Math.PI / 180, reach = Math.hypot(W, H) / 2, ox = Math.cos(r) * reach, oy = Math.sin(r) * reach;
+    const g = ctx.createLinearGradient(W / 2 - ox, H / 2 - oy, W / 2 + ox, H / 2 + oy);
+    g.addColorStop(0, l.from); g.addColorStop(1, l.to); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  } else if (l.type === 'image') {
+    const im = images[l.file]?.img;
+    if (im) {
+      if (l['scroll-x'] || l['scroll-y']) {
+        const ox = ((-l['scroll-x'] * time) % im.width + im.width) % im.width, oy = ((-l['scroll-y'] * time) % im.height + im.height) % im.height;
+        for (let x = -ox; x < W; x += im.width) for (let y = -oy; y < H; y += im.height) ctx.drawImage(im, x, y);
+      } else cover(im, im.width, im.height);
+    }
+  } else if (l.type === 'gameart') {
+    if (l.blur > 0) ctx.filter = `blur(${l.blur * 0.6}px)`;
+    cover(art, art.width, art.height);
+  } else if (l.type === 'waves') {
+    for (let i = 0; i < l.count; i++) {
+      const ph = time * l.speed * (1 + i * 0.35) + i * 1.3, base = H * (0.55 + 0.08 * i);
+      ctx.beginPath(); ctx.moveTo(0, H);
+      for (let x = 0; x <= W + 16; x += 16) ctx.lineTo(x, base + Math.sin(x / W * 2 * Math.PI * (1 + 0.3 * i) + ph) * l.amplitude * (1 - i * 0.12));
+      ctx.lineTo(W, H); ctx.closePath(); ctx.fillStyle = rgba(l.color, 1 / (1 + i * 0.5)); ctx.fill();
+    }
+  } else if (l.type === 'particles') {
+    if (!l.parts || l.parts.length !== l.count) seed(l);
+    for (const q of l.parts) {
+      const step = q.v * dt, sway = Math.sin(time * 0.8 + q.p) * 0.3;
+      if (l.direction === 'down') { q.x += sway; q.y += step; } else if (l.direction === 'left') { q.x -= step; q.y += sway; }
+      else if (l.direction === 'right') { q.x += step; q.y += sway; } else if (l.direction === 'float') { q.x += Math.cos(time * 0.3 + q.p) * step; q.y += Math.sin(time * 0.4 + q.p) * step; }
+      else { q.x += sway; q.y -= step; }
+      const m = q.s * 2;
+      if (q.y < -m) { q.y = H + m; q.x = rnd(0, W); } else if (q.y > H + m) { q.y = -m; q.x = rnd(0, W); }
+      if (q.x < -m) q.x = W + m; else if (q.x > W + m) q.x = -m;
+      const tw = 0.55 + 0.45 * Math.sin(time * 1.7 + q.p);
+      const g = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, q.s * 2);
+      g.addColorStop(0, rgba(l.color, tw)); g.addColorStop(1, rgba(l.color, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.x, q.y, q.s * 2, 0, 6.283); ctx.fill();
+    }
+  } else if (l.type === 'vignette') {
+    const g = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.hypot(W, H) / 1.6);
+    g.addColorStop(0.45, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.9)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  ctx.restore();
+}
+const TILE_COLORS = ['#c0504d', '#4f81bd', '#9bbb59', '#8064a2', '#f79646', '#4bacc6', '#d4a017'];
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function paintMock() {
+  const k = H / 720, accent = $('#cAccent').value, text = $('#cText').value, sub = $('#cSub').value;
+  const panel = rgba($('#cPanel').value, +$('#aPanel').value);
+  ctx.save();
+  ctx.font = `${14 * k}px Inter, sans-serif`; ctx.textBaseline = 'middle';
+  let x = 24 * k;
+  ['Settings', 'Themes', 'Controllers', 'Keyboard', 'Hotkeys', 'Install PKG'].forEach((label, i) => {
+    const w = ctx.measureText(label).width + 28 * k;
+    ctx.fillStyle = panel; rr(x, 12 * k, w, 34 * k, 10 * k); ctx.fill();
+    ctx.fillStyle = text; ctx.fillText(label, x + 14 * k, 29 * k); x += w + 8 * k;
+  });
+  ctx.font = `600 ${20 * k}px Inter, sans-serif`; ctx.textAlign = 'right'; ctx.fillStyle = text;
+  ctx.fillText(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), W - 24 * k, 29 * k);
+  ctx.textAlign = 'left';
+  const tile = Math.max(72, Math.min(220, H * 0.17)), big = tile * 1.45, gap = Math.max(12, tile / 7), ax = Math.max(24, W * 0.07);
+  const top = 58 * k, cy = top + H * 0.15 + big / 2;
+  for (let i = -1; i < 8; i++) {
+    const sel = i === 0, s = sel ? big : tile;
+    const tx = i < 0 ? ax - (tile + gap) : sel ? ax : ax + big + gap + (i - 1) * (tile + gap);
+    const ty = cy - s / 2;
+    if (sel) { ctx.fillStyle = accent; rr(tx - 4, ty - 4, s + 8, s + 8, s / 14 + 4); ctx.fill(); }
+    const g = ctx.createLinearGradient(tx, ty, tx + s, ty + s);
+    const c = TILE_COLORS[(i + 7) % TILE_COLORS.length];
+    g.addColorStop(0, c); g.addColorStop(1, '#111');
+    ctx.fillStyle = g; rr(tx, ty, s, s, s / 14); ctx.fill();
+    if (!sel) { ctx.fillStyle = 'rgba(0,0,0,0.27)'; ctx.fill(); }
+  }
+  const iy = cy + big / 2 + 18 * k;
+  ctx.fillStyle = text; ctx.font = `600 ${30 * k}px Inter, sans-serif`; ctx.textBaseline = 'top';
+  ctx.fillText('Sample Game Title', ax, iy);
+  ctx.fillStyle = sub; ctx.font = `${15 * k}px Inter, sans-serif`;
+  ctx.fillText('CUSA00000  ·  v1.05  ·  USA  ·  42.1 GB  ·  Playable', ax, iy + 46 * k);
+  x = ax; ctx.font = `${16 * k}px Inter, sans-serif`; ctx.textBaseline = 'middle';
+  ['Play', 'Game Settings', 'Patches & Cheats', 'Mods', 'More...'].forEach(label => {
+    const w = ctx.measureText(label).width + 44 * k;
+    ctx.fillStyle = panel; rr(x, iy + 86 * k, w, 44 * k, 10 * k); ctx.fill();
+    ctx.fillStyle = text; ctx.fillText(label, x + 22 * k, iy + 108 * k); x += w + 12 * k;
+  });
+  ctx.fillStyle = panel; ctx.fillRect(0, H - 40 * k, W, 40 * k);
+  ctx.fillStyle = sub; ctx.font = `${14 * k}px Inter, sans-serif`; ctx.textAlign = 'right';
+  ctx.fillText('✕ Play      OPTIONS  Options      △ Game Settings      □ Patches      L1 R1  Page', W - 24 * k, H - 20 * k);
+  ctx.restore();
+}
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  if (playing) { time += dt; frame++; }
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc > 0.5) { $('#fps').textContent = `${Math.round(fpsN / fpsAcc)} fps`; fpsAcc = 0; fpsN = 0; }
+  $('#time').textContent = time.toFixed(2) + 's';
+  if (W && H) {
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    for (const l of layers) paintLayer(l, playing ? dt : 0);
+    if ($('#mock').checked) paintMock();
+  }
+  requestAnimationFrame(loop);
+}
+$('#play').onclick = () => { playing = !playing; $('#play').innerHTML = playing ? '&#10074;&#10074;' : '&#9654;'; $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play'); };
+$('#rewind').onclick = () => { time = 0; frame = 0; };
+
+/* ---------- export ---------- */
+const CRC = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = f.data, crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(8, 0, true);
+    h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(h.buffer), name, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true);
+    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, offset, true);
+    central.push(new Uint8Array(c.buffer), name);
+    offset += 30 + name.length + data.length;
+  }
+  const size = central.reduce((s, p) => s + p.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(e.buffer)]);
+}
+async function previewPng() {
+  const c = document.createElement('canvas'); c.width = 384; c.height = 216;
+  c.getContext('2d').drawImage(view, 0, 0, 384, 216);
+  return new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer());
+}
+let downloads = null;
+window.claude?.use?.('downloads').then(d => { downloads = d; }).catch(() => {});
+$('#exportZip').onclick = async () => {
+  const enc = new TextEncoder();
+  const files = [{ name: 'theme.xml', data: enc.encode(buildXml()) }, { name: 'preview.png', data: await previewPng() }];
+  if (layers.some(l => l.type === 'shader')) files.push({ name: 'background.glsl', data: enc.encode(code) });
+  for (const l of layers) if (l.type === 'image' && l.file && images[l.file] && !files.some(f => f.name === l.file))
+    files.push({ name: l.file, data: new Uint8Array(await images[l.file].file.arrayBuffer()) });
+  const blob = zip(files), filename = slug() + '.zip';
+  if (downloads) {
+    try { await downloads.save({ filename, data: blob }); toast('Theme zip saved'); }
+    catch (err) { toast(err?.code === 'declined' ? 'Download cancelled' : 'Download is not available here; copy theme.xml and the shader instead'); }
+  } else {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+};
+$('#exportCatalog').onclick = () => {
+  const name = $('#tName').value.trim() || 'Untitled', folder = slug();
+  copy(`  <theme name="${esc(name)}" author="${esc($('#tAuthor').value.trim())}" version="${esc($('#tVersion').value.trim() || '1')}"
+         description="" preview="previews/${esc(folder)}.png" url="themes/${esc(folder)}.zip"/>`, 'Catalog entry copied');
+};
+
+renderLayers();
+setTab('shader');
+buildProgram();
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
