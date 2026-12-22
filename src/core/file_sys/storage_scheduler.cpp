@@ -18,7 +18,7 @@
 #include "common/thread.h"
 #include "core/file_sys/fs.h"
 #include "core/file_sys/storage_scheduler.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 
 namespace Core::FileSys {
 namespace {

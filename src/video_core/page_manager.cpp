@@ -9,7 +9,7 @@
 #include "common/memory_patcher.h"
 #include "common/range_lock.h"
 #include "common/signal_context.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 #include "core/signals.h"
 #include "video_core/page_manager.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -228,6 +228,12 @@ struct PageManager::Impl {
     }
 #endif
 
+    void ProtectMapped(VAddr address, size_t size, Core::MemoryPermission perms) {
+        rasterizer->ForEachMappedRangeInRange(address, size, [&](const auto& range) {
+            Protect(range.lower(), range.upper() - range.lower(), perms);
+        });
+    }
+
     template <bool track, bool is_read>
     void UpdatePageWatchers(VAddr addr, u64 size) {
         RENDERER_TRACE;
@@ -248,7 +254,7 @@ struct PageManager::Impl {
             if (range_bytes > 0) {
                 RENDERER_TRACE;
 
-                Protect(range_begin << PAGE_BITS, range_bytes, perms);
+                ProtectMapped(range_begin << PAGE_BITS, range_bytes, perms);
                 range_bytes = 0;
                 potential_range_bytes = 0;
             }

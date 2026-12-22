@@ -9,7 +9,7 @@
 #include "common/div_ceil.h"
 #include "common/hash.h"
 #include "common/scope_exit.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/page_manager.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
