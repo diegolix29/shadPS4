@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 shadPS4 Emulator Project
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+name: Rerun unassigned macOS jobs
+
+on:
+  workflow_run:
+    workflows: [Build and Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    if: >-
+      github.repository != 'shadps4-emu/shadPS4' &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-latest
+    steps:
+    - name: Rerun macOS jobs that never got a runner
+      uses: actions/github-script@v8
+      with:
+        script: |
+          const run = context.payload.workflow_run;
+          const repo = context.repo;
+
+          const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+            ...repo, run_id: run.id, filter: 'latest', per_page: 100,
+          });
+          const failed = jobs.filter(job => ['failure', 'cancelled'].includes(job.conclusion));
+
+          const unassigned = [];
+          for (const job of failed) {
+            if (job.runner_name || !job.labels.some(label => label.startsWith('macos-'))) continue;
+            const { data: annotations } = await github.rest.checks.listAnnotations({
+              ...repo, check_run_id: job.id,
+            });
+            if (annotations.some(a => a.message.includes('was not acquired by Runner'))) {
+              unassigned.push(job);
+            }
+          }
+          if (unassigned.length === 0) {
+            core.info('No macOS job is missing a runner.');
+            return;
+          }
+
+          // A rerun shares the build's concurrency group and would cancel a newer run.
+          const { data: { workflow_runs: [newest] } } = await github.rest.actions.listWorkflowRuns({
+            ...repo, workflow_id: run.workflow_id, branch: run.head_branch, event: run.event, per_page: 1,
+          });
+          if (newest && newest.id !== run.id) {
+            core.info(`Superseded by run ${newest.id}.`);
+            return;
+          }
+
+          core.info(`Rerunning after attempt ${run.run_attempt}: ${unassigned.map(job => job.name).join(', ')}`);
+          // Only one job can be rerun individually per attempt, so several need a rerun of all failed jobs.
+          if (unassigned.length > 1) {
+            await github.rest.actions.reRunWorkflowFailedJobs({ ...repo, run_id: run.id });
+          } else {
+            await github.rest.actions.reRunJobForWorkflowRun({ ...repo, job_id: unassigned[0].id });
+          }
