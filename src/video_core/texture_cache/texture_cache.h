@@ -246,10 +246,6 @@ public:
     /// Runs the garbage collector.
     void RunGarbageCollector();
 
-    void EnqueueForGc(std::function<void()> fn);
-
-    void RunGarbageCollectorAsync();
-
     template <typename Func>
     void ForEachImageInRegion(VAddr cpu_addr, size_t size, Func&& func) {
         using FuncReturn = typename std::invoke_result<Func, ImageId, Image&>::type;
@@ -290,8 +286,6 @@ public:
             slot_images[image_id].flags &= ~ImageFlagBits::Picked;
         }
     }
-    mutable std::mutex gc_mutex;
-    std::queue<std::function<void()>> gc_queue;
     u64 GetTriggerGcMemory() const {
         return trigger_gc_memory;
     }

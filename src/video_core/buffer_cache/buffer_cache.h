@@ -3,7 +3,9 @@
 
 #pragma once
 
-#include <deque>
+#include <list>
+#include <mutex>
+#include <vector>
 #include <boost/container/small_vector.hpp>
 
 #include "common/interval_set.h"
@@ -41,6 +43,8 @@ class BufferCache {
     static constexpr u64 NUM_ARENA_PAGES = u64{1} << (ADDRESS_SPACE_BITS - ARENA_PAGE_BITS);
     static constexpr u64 MIN_BLOCK_SIZE = 16_KB;
     static constexpr u64 STREAM_THRESHOLD = 16_KB;
+    static constexpr u64 USAGE_PAGE_BITS = 21;
+    static constexpr u64 NUM_USAGE_PAGES = u64{1} << (ADDRESS_SPACE_BITS - USAGE_PAGE_BITS);
 
 public:
     explicit BufferCache(const Vulkan::Instance& instance, Vulkan::Scheduler& scheduler,
@@ -74,6 +78,15 @@ public:
     }
 
     void TickFrame();
+
+    /// Releases device memory of unmapped regions, and of idle ones when memory is critical.
+    void RunGarbageCollector();
+
+    /// Keeps the device memory of a region that has been mapped again.
+    void MapMemory(VAddr device_addr, u64 size);
+
+    /// Discards the contents of a region and queues its device memory for release.
+    void UnmapMemory(VAddr device_addr, u64 size);
 
     /// Invalidates any buffer in the logical page range.
     void InvalidateMemory(VAddr device_addr, u64 size, bool assume_locks = false);
@@ -134,6 +147,8 @@ private:
 
     void EnsureResident(const Buffer* arena, u64 first_block, u64 last_block);
 
+    void ReleaseBlocks(const IntervalList<>& blocks);
+
     void DownloadMemory(const Buffer* arena, VAddr device_addr, u64 size);
 
     bool SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 size, bool is_written,
@@ -159,7 +174,7 @@ private:
     bool fault_process_pending{};
 
     std::array<const Buffer*, NUM_ARENA_PAGES> address_space{};
-    std::deque<Buffer> arenas;
+    std::list<Buffer> arenas;
     std::vector<ArenaBinds> pending_binds;
     Vulkan::Semaphore memory_semaphore;
 
@@ -174,6 +189,17 @@ private:
         }
     };
     IntervalList<Backing> resident_ranges;
+
+    struct ArenaAllocation {
+        vk::DeviceMemory memory;
+        IntervalList<> blocks;
+    };
+    std::vector<ArenaAllocation> allocations;
+    std::mutex unmapped_mutex;
+    IntervalList<> unmapped_blocks;
+    std::vector<u64> last_used_frames;
+    u64 current_frame{};
+    u64 last_dma_frame{};
 
     struct SyncRange : public Interval {
         bool written{};

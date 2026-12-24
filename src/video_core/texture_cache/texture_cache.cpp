@@ -108,7 +108,7 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
         Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(image.info.guest_address),
                                                   download.mapped, download_size);
     } else {
-        scheduler.DeferPriorityOperation(
+        scheduler.DeferOperation(
             [this, device_addr = image.info.guest_address, download, download_size] {
                 download.Invalidate();
                 Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(device_addr),
@@ -1035,71 +1035,44 @@ void TextureCache::RunGarbageCollector() {
         return;
     }
 
-    std::scoped_lock lock{mutex};
-    bool pressured = total_used_memory >= pressure_gc_memory;
-    bool aggressive = total_used_memory >= critical_gc_memory;
+    const u64 initial_usage = total_used_memory;
+    const bool pressured = initial_usage >= pressure_gc_memory;
+    u64 freed_memory = 0;
 
-    u64 ticks_to_destroy = std::min<u64>(aggressive ? 160 : pressured ? 80 : 16, gc_tick);
-    size_t num_deletions = aggressive ? 40 : pressured ? 20 : 10;
-    num_deletions = std::min(num_deletions, static_cast<size_t>(32));
-
-    const auto clean_up = [&](ImageId image_id) {
-        if (num_deletions == 0)
-            return true;
-
-        --num_deletions;
-        auto& image = slot_images[image_id];
-        // An edge write means the guest reused the memory, so the image is freed without download.
-        MarkDirtyIfEdgesModified(image);
-        const bool download = image.SafeToDownload();
-        const bool tiled = image.info.IsTiled();
-
-        if (tiled && download)
+    const auto collect = [&](u64 idle_ticks, size_t num_deletions) {
+        if (gc_tick < idle_ticks) {
+            return;
+        }
+        lru_cache.ForEachItemBelow(gc_tick - idle_ticks, [&](ImageId image_id) {
+            if (num_deletions == 0) {
+                return true;
+            }
+            auto& image = slot_images[image_id];
+            if (image.SafeToDownload()) {
+                // An edge write means the guest reused the memory, so the image is freed without
+                // download.
+                MarkDirtyIfEdgesModified(image);
+            }
+            const bool download = image.SafeToDownload();
+            if (download && (!pressured || image.info.IsTiled())) {
+                return false;
+            }
+            --num_deletions;
+            for (const auto& backing : image.backing_images) {
+                freed_memory += backing.image.size_bytes;
+            }
+            if (download) {
+                DownloadImageMemory(image_id);
+            }
+            FreeImage(image_id);
             return false;
-
-        if (download && !pressured)
-            return false;
-
-        if (download)
-            DownloadImageMemory(image_id);
-
-        EnqueueForGc([this, image_id]() { FreeImage(image_id); });
-        return false;
+        });
     };
 
-    lru_cache.ForEachItemBelow(gc_tick - ticks_to_destroy, clean_up);
-
-    if (total_used_memory >= critical_gc_memory) {
-        lru_cache.ForEachItemBelow(gc_tick - (ticks_to_destroy / 2), clean_up);
-    }
-
-    // Only force VRAM flush in extreme cases to avoid FPS drops
-    if (aggressive && total_used_memory >= critical_gc_memory * 2) {
-        scheduler.Finish();
-    }
-
-    RunGarbageCollectorAsync();
-}
-
-void TextureCache::EnqueueForGc(std::function<void()> fn) {
-    std::scoped_lock lock(gc_mutex);
-    gc_queue.push(std::move(fn));
-}
-
-void TextureCache::RunGarbageCollectorAsync() {
-    std::queue<std::function<void()>> local;
-    {
-        std::scoped_lock lock(gc_mutex);
-        std::swap(local, gc_queue);
-    }
-    while (!local.empty()) {
-        local.front()();
-        local.pop();
-    }
-
-    // Update memory usage after cleanup to ensure accurate tracking
-    if (instance.CanReportMemoryUsage()) {
-        total_used_memory = instance.GetDeviceMemoryUsage();
+    std::scoped_lock lock{mutex};
+    collect(pressured ? 80 : 160, pressured ? 20 : 10);
+    if (initial_usage >= critical_gc_memory + freed_memory) {
+        collect(16, 40);
     }
 }
 
