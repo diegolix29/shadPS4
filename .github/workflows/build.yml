@@ -463,7 +463,7 @@ jobs:
         
   Shadlix:
     if: github.ref == 'refs/heads/Shadlix' && github.event_name == 'push'
-    needs: [get-info, windows-sdl, windows-qt, linux-sdl, linux-qt, macos-sdl, macos-qt]
+    needs: [get-info, windows-sdl, windows-qt, linux-sdl, linux-qt]
     runs-on: ubuntu-latest
     steps:
     - name: Download all artifacts
@@ -474,7 +474,6 @@ jobs:
     - name: Make SDL artifacts executable
       run: |
         chmod -R a+x ./artifacts/shadps4-linux-sdl-*
-        chmod -R a+x ./artifacts/shadps4-macos-sdl-*
 
     - name: Compress individual directories as Shadlix-<platform>.zip
       run: |
