@@ -23,6 +23,7 @@ namespace {
 
 constexpr int FrameIntervalMs = 33;
 constexpr qreal ArtFadeSeconds = 0.45;
+constexpr int ShiftedVideoWidth = 960;
 
 qreal RandomBetween(qreal min, qreal max) {
     return min + QRandomGenerator::global()->generateDouble() * (max - min);
@@ -55,12 +56,14 @@ void ShelfBackground::clearLayers() {
 
 void ShelfBackground::setTheme(const ShelfTheme& theme) {
     clearLayers();
+    m_hueShift = theme.hueShift;
     for (const ShelfLayer& layer : theme.layers) {
         LayerState state;
         state.layer = layer;
         switch (layer.type) {
         case ShelfLayer::Type::Image:
-            state.image = QPixmap(layer.source);
+            state.source = QImage(layer.source);
+            state.image = QPixmap::fromImage(ShelfThemes::ShiftImageHue(state.source, m_hueShift));
             if (state.image.isNull()) {
                 continue;
             }
@@ -74,9 +77,14 @@ void ShelfBackground::setTheme(const ShelfTheme& theme) {
             const int index = m_layers.size();
             connect(state.sink, &QVideoSink::videoFrameChanged, this,
                     [this, index](const QVideoFrame& frame) {
-                        if (index < m_layers.size()) {
-                            m_layers[index].videoFrame = frame.toImage();
+                        if (index >= m_layers.size()) {
+                            return;
                         }
+                        QImage image = frame.toImage();
+                        if (m_hueShift != 0 && image.width() > ShiftedVideoWidth) {
+                            image = image.scaledToWidth(ShiftedVideoWidth);
+                        }
+                        m_layers[index].videoFrame = ShelfThemes::ShiftImageHue(image, m_hueShift);
                     });
             break;
         }
@@ -110,7 +118,8 @@ void ShelfBackground::setTheme(const ShelfTheme& theme) {
                 qWarning() << "Shelf shader" << layer.source << "failed:" << error;
                 continue;
             }
-            state.shader->setAccent(theme.accent);
+            state.shader->setAccent(theme.shaderAccent);
+            state.shader->setHueShift(theme.hueShift);
             state.shader->setChannel0(m_artSource.toImage());
             break;
         }
@@ -134,6 +143,8 @@ void ShelfBackground::setTheme(const ShelfTheme& theme) {
 }
 
 void ShelfBackground::setLayerColors(const ShelfTheme& theme) {
+    const bool shiftChanged = m_hueShift != theme.hueShift;
+    m_hueShift = theme.hueShift;
     int next = 0;
     for (LayerState& state : m_layers) {
         while (next < theme.layers.size() && theme.layers[next].type != state.layer.type) {
@@ -145,7 +156,11 @@ void ShelfBackground::setLayerColors(const ShelfTheme& theme) {
         state.layer.color = theme.layers[next].color;
         state.layer.color2 = theme.layers[next].color2;
         if (state.shader) {
-            state.shader->setAccent(theme.accent);
+            state.shader->setAccent(theme.shaderAccent);
+            state.shader->setHueShift(theme.hueShift);
+        }
+        if (shiftChanged && !state.source.isNull()) {
+            state.image = QPixmap::fromImage(ShelfThemes::ShiftImageHue(state.source, m_hueShift));
         }
         ++next;
     }

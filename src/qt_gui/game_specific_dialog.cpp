@@ -371,6 +371,9 @@ GameSpecificDialog::GameSpecificDialog(std::shared_ptr<CompatibilityInfoClass> c
     });
 
     connect(ui->buttonBox, &QDialogButtonBox::rejected, this, &QWidget::close);
+    connect(ui->buttonBox->button(QDialogButtonBox::Apply), &QPushButton::clicked, this,
+            &GameSpecificDialog::UpdateSettings);
+    ui->buttonBox->button(QDialogButtonBox::RestoreDefaults)->hide();
 
     ui->ReadbackSpeedComboBox->installEventFilter(this);
     ui->MemorySpinBox->installEventFilter(this);

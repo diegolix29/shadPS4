@@ -44,6 +44,7 @@ private:
 
     struct LayerState {
         ShelfLayer layer;
+        QImage source;
         QPixmap image;
         QVector<Particle> particles;
         QMediaPlayer* player = nullptr;
@@ -64,6 +65,7 @@ private:
     QVector<LayerState> m_layers;
     QTimer* m_timer = nullptr;
     QElapsedTimer m_clock;
+    int m_hueShift = 0;
     qreal m_time = 0.0;
     qreal m_lastTick = 0.0;
     bool m_animating = false;

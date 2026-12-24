@@ -34,14 +34,28 @@ uniform sampler2D iChannel2;
 uniform sampler2D iChannel3;
 uniform vec3 iAccent;
 uniform float iSelection;
+uniform float shelf_HueShift;
 out vec4 shelf_FragColor;
 )";
 
 constexpr const char* ImageFooter = R"(
+vec3 shelf_ShiftHue(vec3 color) {
+    float high = max(color.r, max(color.g, color.b));
+    float delta = high - min(color.r, min(color.g, color.b));
+    if (shelf_HueShift == 0.0 || delta <= 0.0) {
+        return color;
+    }
+    float hue = high == color.r   ? (color.g - color.b) / delta
+                : high == color.g ? (color.b - color.r) / delta + 2.0
+                                  : (color.r - color.g) / delta + 4.0;
+    vec3 sector = mod(vec3(5.0, 3.0, 1.0) + hue + shelf_HueShift * 6.0, 6.0);
+    return high - delta * clamp(min(sector, 4.0 - sector), 0.0, 1.0);
+}
+
 void main() {
     vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
     mainImage(color, gl_FragCoord.xy);
-    shelf_FragColor = vec4(color.rgb, 1.0);
+    shelf_FragColor = vec4(shelf_ShiftHue(clamp(color.rgb, 0.0, 1.0)), 1.0);
 }
 )";
 
@@ -220,6 +234,10 @@ void ShelfShaderRenderer::setSelection(int selection) {
     m_selection = selection;
 }
 
+void ShelfShaderRenderer::setHueShift(int degrees) {
+    m_hueShift = degrees;
+}
+
 void ShelfShaderRenderer::uploadChannel() {
     m_artDirty = false;
     if (m_artImage.isNull()) {
@@ -323,6 +341,7 @@ void ShelfShaderRenderer::draw(const Program& program, GLuint target, const QSiz
     glUniform3f(loc("iAccent"), static_cast<float>(m_accent.redF()),
                 static_cast<float>(m_accent.greenF()), static_cast<float>(m_accent.blueF()));
     glUniform1f(loc("iSelection"), static_cast<float>(m_selection));
+    glUniform1f(loc("shelf_HueShift"), static_cast<float>(m_hueShift) / 360.0f);
 
     std::array<GLfloat, 12> resolutions{};
     const std::array<GLfloat, 4> channelTimes{time, time, time, time};

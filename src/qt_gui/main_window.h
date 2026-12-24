@@ -255,6 +255,9 @@ private:
     void CreateDockWindows(bool newDock);
     void CreateConsoleShelf();
     void SetConsoleShelfMode(bool enabled);
+    void OpenShelfSettings();
+    void OpenShelfGameConfig(int index);
+    void OpenShelfCheats(int index);
     void UpdateShelfWindowChrome();
     void HandleShelfSystemAction(ShelfSystemAction action);
     void LoadGameLists();     // rescans the game folders, then PopulateGameViews

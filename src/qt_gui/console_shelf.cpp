@@ -3,28 +3,25 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
+#include <utility>
 #include <QAudioOutput>
-#include <QContextMenuEvent>
 #include <QCursor>
+#include <QDateTime>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QLocale>
 #include <QMediaPlayer>
 #include <QMenu>
-#include <QMouseEvent>
-#include <QPainter>
-#include <QPainterPath>
-#include <QPropertyAnimation>
 #include <QPushButton>
+#include <QSettings>
 #include <QSlider>
 #include <QSoundEffect>
 #include <QStyle>
 #include <QTime>
 #include <QTimer>
 #include <QUrl>
-#include <QWheelEvent>
 
 #include "common/config.h"
 #include "common/path_util.h"
@@ -33,13 +30,18 @@
 #include "game_info.h"
 #include "gui_context_menus.h"
 #include "shelf_background.h"
+#include "shelf_panel.h"
 
 namespace {
 
-constexpr int AnimationMs = 220;
 constexpr int ArtDelayMs = 140;
 constexpr int PageStep = 6;
-constexpr int IconResolution = 256;
+constexpr int HintHeight = 40;
+constexpr int HueSnapRange = 4;
+constexpr int SearchFilter = 0;
+constexpr int FirstLetterFilter = 1;
+constexpr int SortFilter = FirstLetterFilter + ShelfLetterBar::CellCount;
+constexpr auto SortKey = "ShelfCatalog/Sort";
 
 QString ColorCss(const QColor& color) {
     return QString("rgba(%1,%2,%3,%4)")
@@ -54,112 +56,17 @@ QColor WithAlpha(QColor color, int alpha) {
     return color;
 }
 
-QColor CompatColor(CompatibilityStatus status) {
-    switch (status) {
-    case CompatibilityStatus::Playable:
-        return QColor(70, 200, 110);
-    case CompatibilityStatus::Ingame:
-        return QColor(240, 200, 60);
-    case CompatibilityStatus::Menus:
-        return QColor(240, 140, 50);
-    case CompatibilityStatus::Boots:
-        return QColor(220, 80, 80);
-    case CompatibilityStatus::Nothing:
-        return QColor(150, 60, 60);
-    default:
-        return QColor(150, 150, 150);
+QString FormatPlayTime(qint64 seconds) {
+    const qint64 hours = seconds / 3600;
+    const qint64 minutes = seconds % 3600 / 60;
+    if (hours > 0) {
+        return ConsoleShelf::tr("%1h %2m").arg(hours).arg(minutes);
     }
+    return minutes > 0 ? ConsoleShelf::tr("%1m").arg(minutes)
+                       : ConsoleShelf::tr("%1s").arg(seconds);
 }
 
 } // namespace
-
-ShelfTile::ShelfTile(int index, const QPixmap& icon, QWidget* parent)
-    : QWidget(parent), m_index(index), m_icon(icon) {
-    setAttribute(Qt::WA_TranslucentBackground);
-    setCursor(Qt::PointingHandCursor);
-}
-
-void ShelfTile::setSelected(bool selected, bool rowFocused) {
-    if (m_selected == selected && m_rowFocused == rowFocused) {
-        return;
-    }
-    m_selected = selected;
-    m_rowFocused = rowFocused;
-    update();
-}
-
-void ShelfTile::setAccent(const QColor& accent) {
-    m_accent = accent;
-    update();
-}
-
-void ShelfTile::setFavorite(bool favorite) {
-    m_favorite = favorite;
-    update();
-}
-
-void ShelfTile::paintEvent(QPaintEvent*) {
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-
-    const qreal border = m_selected ? std::max(3.0, width() / 60.0) : 0.0;
-    const QRectF outer = QRectF(rect()).adjusted(1, 1, -1, -1);
-    const QRectF inner = outer.adjusted(border, border, -border, -border);
-    const qreal radius = width() / 14.0;
-
-    if (m_selected) {
-        QColor glow = m_accent;
-        glow.setAlpha(m_rowFocused ? 255 : 140);
-        p.setPen(Qt::NoPen);
-        p.setBrush(glow);
-        p.drawRoundedRect(outer, radius + border, radius + border);
-    }
-
-    QPainterPath clip;
-    clip.addRoundedRect(inner, radius, radius);
-    p.setClipPath(clip);
-    if (m_icon.isNull()) {
-        p.fillRect(inner, QColor(40, 40, 50));
-    } else {
-        p.drawPixmap(inner, m_icon, m_icon.rect());
-    }
-    if (!m_selected) {
-        p.fillRect(inner, QColor(0, 0, 0, 70));
-    }
-    p.setClipping(false);
-
-    if (m_favorite) {
-        const qreal size = std::max(14.0, width() / 7.0);
-        QFont font = p.font();
-        font.setPixelSize(static_cast<int>(size));
-        p.setFont(font);
-        p.setPen(QColor(255, 215, 0));
-        p.drawText(inner.adjusted(0, 4, -6, 0), Qt::AlignTop | Qt::AlignRight, "★");
-    }
-}
-
-void ShelfTile::mousePressEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) {
-        if (m_selected) {
-            emit activated(m_index);
-        } else {
-            emit clicked(m_index);
-        }
-    }
-    QWidget::mousePressEvent(event);
-}
-
-void ShelfTile::mouseDoubleClickEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) {
-        emit activated(m_index);
-    }
-}
-
-void ShelfTile::contextMenuEvent(QContextMenuEvent* event) {
-    emit clicked(m_index);
-    emit contextRequested(m_index, event->globalPos());
-}
 
 ConsoleShelf::ConsoleShelf(std::shared_ptr<GameInfoClass> gameInfo,
                            std::shared_ptr<CompatibilityInfoClass> compatInfo,
@@ -168,6 +75,10 @@ ConsoleShelf::ConsoleShelf(std::shared_ptr<GameInfoClass> gameInfo,
       m_ipcClient(std::move(ipcClient)), m_artCache(8) {
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_StyledBackground, false);
+
+    m_sort = static_cast<ShelfSort>(
+        std::clamp(QSettings("shadPS4", "Emulator").value(QLatin1String(SortKey)).toInt(), 0,
+                   static_cast<int>(ShelfSort::Count) - 1));
 
     buildUi();
     reloadTheme();
@@ -200,8 +111,38 @@ QPushButton* ConsoleShelf::makeButton(const QString& text, const QString& object
 void ConsoleShelf::buildUi() {
     m_background = new ShelfBackground(this);
 
-    m_tileLayer = new QWidget(this);
-    m_tileLayer->setAttribute(Qt::WA_TranslucentBackground);
+    m_catalogView = new ShelfCatalogView(m_catalog, this);
+    connect(m_catalogView, &ShelfCatalogView::selectionChanged, this,
+            &ConsoleShelf::onSelectionChanged);
+    connect(m_catalogView, &ShelfCatalogView::clicked, this, [this]() { setArea(Area::Games); });
+    connect(m_catalogView, &ShelfCatalogView::activated, this, &ConsoleShelf::activateCurrent);
+    connect(m_catalogView, &ShelfCatalogView::contextRequested, this,
+            &ConsoleShelf::openContextMenu);
+
+    m_filterBar = new QWidget(this);
+    auto* filters = new QHBoxLayout(m_filterBar);
+    filters->setContentsMargins(24, 0, 24, 0);
+    filters->setSpacing(12);
+    m_search = new QLineEdit(m_filterBar);
+    m_search->setObjectName("shelfSearch");
+    m_search->setPlaceholderText(tr("Search games"));
+    m_search->setClearButtonEnabled(true);
+    m_search->setFocusPolicy(Qt::ClickFocus);
+    m_search->setFixedWidth(210);
+    m_search->installEventFilter(this);
+    connect(m_search, &QLineEdit::textChanged, this, &ConsoleShelf::refreshCatalog);
+    filters->addWidget(m_search);
+    m_letterBar = new ShelfLetterBar(m_filterBar);
+    connect(m_letterBar, &ShelfLetterBar::cellClicked, this, [this](int index) {
+        m_filterIndex = FirstLetterFilter + index;
+        setArea(Area::Filters);
+        updateFocusVisuals();
+    });
+    connect(m_letterBar, &ShelfLetterBar::lettersChanged, this, &ConsoleShelf::refreshCatalog);
+    filters->addWidget(m_letterBar, 1);
+    m_sortButton = makeButton({}, "shelfSystem", m_filterBar);
+    connect(m_sortButton, &QPushButton::clicked, this, &ConsoleShelf::openSortMenu);
+    filters->addWidget(m_sortButton);
 
     m_topBar = new QWidget(this);
     auto* top = new QHBoxLayout(m_topBar);
@@ -238,7 +179,7 @@ void ConsoleShelf::buildUi() {
     m_hueSlider->setFixedWidth(140);
     m_hueSlider->setFocusPolicy(Qt::NoFocus);
     m_hueSlider->setCursor(Qt::PointingHandCursor);
-    m_hueSlider->setToolTip(tr("Background color"));
+    m_hueSlider->setToolTip(tr("Theme color"));
     m_hueSlider->setStyleSheet(R"(
         QSlider::groove:horizontal {
             height: 8px; border-radius: 4px;
@@ -256,8 +197,9 @@ void ConsoleShelf::buildUi() {
                                "config.toml");
     };
     connect(m_hueSlider, &QSlider::valueChanged, this, [this, saveHue](int hue) {
-        Config::setShelfDefaultHue(hue);
-        m_theme = ShelfTheme::BuiltIn();
+        const bool nearNeutral = std::abs(hue - ShelfThemes::NeutralHue) <= HueSnapRange;
+        Config::setShelfDefaultHue(nearNeutral ? ShelfThemes::NeutralHue : hue);
+        m_theme = ShelfThemes::Current();
         m_background->setLayerColors(m_theme);
         applyThemeStyle();
         if (!m_hueSlider->isSliderDown()) {
@@ -277,21 +219,33 @@ void ConsoleShelf::buildUi() {
     m_clock->setObjectName("shelfClock");
     top->addWidget(m_clock);
 
-    m_title = new QLabel(this);
+    m_details = new QWidget(this);
+    m_detailsLayout = new QBoxLayout(QBoxLayout::LeftToRight, m_details);
+    m_detailsLayout->setContentsMargins(0, 0, 0, 0);
+    m_detailsLayout->setSpacing(12);
+    auto* info = new QVBoxLayout();
+    info->setSpacing(4);
+    m_title = new QLabel(m_details);
     m_title->setObjectName("shelfTitle");
-    m_meta = new QLabel(this);
+    m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    info->addWidget(m_title);
+    m_meta = new QLabel(m_details);
     m_meta->setObjectName("shelfSubtext");
     m_meta->setTextFormat(Qt::RichText);
+    m_meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    info->addWidget(m_meta);
+    m_detailsLayout->addLayout(info, 1);
 
-    m_actionsBar = new QWidget(this);
+    m_actionsBar = new QWidget(m_details);
+    m_detailsLayout->addWidget(m_actionsBar);
     auto* actions = new QHBoxLayout(m_actionsBar);
     actions->setContentsMargins(0, 0, 0, 0);
     actions->setSpacing(12);
     const std::vector<std::pair<QString, std::function<void()>>> actionEntries = {
         {tr("Play"), [this]() { activateCurrent(); }},
-        {tr("Game Settings"), [this]() { emit gameConfigRequested(m_selected); }},
-        {tr("Patches && Cheats"), [this]() { emit cheatsRequested(m_selected); }},
-        {tr("Mods"), [this]() { emit modsRequested(m_selected); }},
+        {tr("Game Settings"), [this]() { emitForSelected(&ConsoleShelf::gameConfigRequested); }},
+        {tr("Patches && Cheats"), [this]() { emitForSelected(&ConsoleShelf::cheatsRequested); }},
+        {tr("Mods"), [this]() { emitForSelected(&ConsoleShelf::modsRequested); }},
         {tr("More..."),
          [this]() {
              const QPushButton* more = m_actionButtons.value(4);
@@ -302,7 +256,7 @@ void ConsoleShelf::buildUi() {
         QPushButton* button = makeButton(actionEntries[i].first, "shelfAction", m_actionsBar);
         const auto callback = actionEntries[i].second;
         connect(button, &QPushButton::clicked, this, [this, i, callback]() {
-            if (!hasSelection()) {
+            if (!selectedEntry()) {
                 return;
             }
             m_actionIndex = i;
@@ -312,17 +266,28 @@ void ConsoleShelf::buildUi() {
         actions->addWidget(button);
         m_actionButtons.push_back(button);
     }
-    actions->addStretch(1);
-
     m_empty = new QLabel(this);
     m_empty->setObjectName("shelfTitle");
     m_empty->setAlignment(Qt::AlignCenter);
     m_empty->setWordWrap(true);
     m_empty->setText(tr("Loading games..."));
+    m_empty->setAttribute(Qt::WA_TransparentForMouseEvents);
 
     m_hints = new QLabel(this);
     m_hints->setObjectName("shelfHints");
     m_hints->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+
+    m_keyboard = new ShelfKeyboard(this);
+    m_panel = new ShelfPanel(m_keyboard, this);
+    connect(m_panel, &ShelfPanel::navigated, this, [this]() { playSound(m_navSound); });
+    connect(m_panel, &ShelfPanel::closed, this, [this](bool saved) {
+        playSound(saved ? m_acceptSound : m_backSound);
+        updateHints();
+        restoreFocus();
+        if (const auto onClosed = std::exchange(m_onPanelClosed, {})) {
+            onClosed(saved);
+        }
+    });
 
     m_artTimer = new QTimer(this);
     m_artTimer->setSingleShot(true);
@@ -361,7 +326,7 @@ void ConsoleShelf::applyThemeStyle() {
 
     setStyleSheet(QString(R"(
         QLabel { color: %1; background: transparent; }
-        QLabel#shelfTitle { font-size: 30px; font-weight: 600; }
+        QLabel#shelfTitle { font-size: 26px; font-weight: 600; }
         QLabel#shelfSubtext { color: %2; font-size: 15px; }
         QLabel#shelfClock { font-size: 20px; font-weight: 600; padding-left: 14px; }
         QLabel#shelfRunning { color: %4; font-size: 15px; font-weight: 600; padding-right: 14px; }
@@ -375,19 +340,24 @@ void ConsoleShelf::applyThemeStyle() {
         QPushButton#shelfSystem[shelfFocus="true"], QPushButton#shelfAction[shelfFocus="true"] {
             border-color: %4; background: %5;
         }
+        QLineEdit#shelfSearch {
+            color: %1; background: %3; border: 2px solid transparent; border-radius: 10px;
+            padding: 5px 10px; font-size: 14px;
+        }
+        QLineEdit#shelfSearch:focus, QLineEdit#shelfSearch[shelfFocus="true"] { border-color: %4; }
     )")
                       .arg(text, subtext, panel, accent, accentSoft));
 
-    for (ShelfTile* tile : m_tiles) {
-        tile->setAccent(m_theme.accent);
-    }
+    m_catalogView->setColors(m_theme.accent, m_theme.text, m_theme.subtext);
+    m_letterBar->setColors(m_theme.accent, m_theme.text, m_theme.panel);
+    m_keyboard->setTheme(m_theme);
+    m_panel->setTheme(m_theme);
 }
 
 void ConsoleShelf::reloadTheme() {
     m_theme = ShelfThemes::Current();
     m_background->setTheme(m_theme);
     applyThemeStyle();
-    m_hueSlider->setVisible(m_theme.directory.isEmpty());
 
     const auto loadSound = [](QSoundEffect* effect, const QString& path) {
         effect->setSource(path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path));
@@ -408,69 +378,74 @@ void ConsoleShelf::reloadTheme() {
     scheduleArtUpdate();
 }
 
-QPixmap ConsoleShelf::iconFor(int index) const {
-    const GameInfo& game = m_gameInfo->m_games[index];
-    QImage image = game.icon;
-    if (image.isNull()) {
-        QString path;
-        Common::FS::PathToQString(path, game.icon_path);
-        image.load(path);
-    }
-    if (image.isNull()) {
-        return {};
-    }
-    return QPixmap::fromImage(image.scaled(
-        IconResolution, IconResolution, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
+void ConsoleShelf::rebuild() {
+    m_artCache.clear();
+    m_catalogView->clearCovers();
+    m_catalog.load(*m_gameInfo, *m_compatInfo);
+    refreshCatalog();
 }
 
-void ConsoleShelf::rebuild() {
-    for (ShelfTile* tile : m_tiles) {
-        delete m_tileAnimations.take(tile);
-        tile->deleteLater();
-    }
-    m_tiles.clear();
-    m_tileAnimations.clear();
-    m_artCache.clear();
+void ConsoleShelf::refreshCatalog() {
+    m_sortButton->setText(tr("Sort: %1").arg(ShelfCatalog::sortName(m_sort)));
+    m_letterBar->setAvailable(m_catalog.letters());
 
-    m_empty->setText(tr("No games found.\nAdd your game folders in Settings."));
-    const QList<QString> favorites = m_compatInfo->LoadFavorites();
-    const int count = static_cast<int>(m_gameInfo->m_games.size());
-    m_tiles.reserve(count);
-    for (int i = 0; i < count; ++i) {
-        auto* tile = new ShelfTile(i, iconFor(i), m_tileLayer);
-        tile->setAccent(m_theme.accent);
-        tile->setFavorite(
-            favorites.contains(QString::fromStdString(m_gameInfo->m_games[i].serial)));
-        connect(tile, &ShelfTile::clicked, this, [this](int index) {
-            setArea(Area::Games);
-            select(index);
-        });
-        connect(tile, &ShelfTile::activated, this, [this](int index) {
-            setArea(Area::Games);
-            select(index, false);
-            activateCurrent();
-        });
-        connect(tile, &ShelfTile::contextRequested, this,
-                [this](int, const QPoint& pos) { openContextMenu(pos); });
-        tile->show();
-        m_tiles.push_back(tile);
-    }
+    m_refreshing = true;
+    m_catalogView->setRows(
+        m_catalog.rows(*m_compatInfo, m_search->text().trimmed(), m_letterBar->active(), m_sort));
+    m_refreshing = false;
 
-    m_selected = std::clamp(m_selected, 0, std::max(0, count - 1));
-    if (count == 0 && m_area != Area::System) {
-        m_area = Area::Games;
+    m_empty->setText(m_catalog.entries().empty()
+                         ? tr("No games found.\nAdd your game folders in Settings.")
+                         : tr("No games match your search."));
+    if (!selectedEntry() && (m_area == Area::Games || m_area == Area::Actions)) {
+        m_area = m_catalog.entries().empty() ? Area::System : Area::Filters;
     }
-    layoutShelf(false);
+    layoutShelf();
     updateInfo();
     updateFocusVisuals();
     scheduleArtUpdate();
 }
 
-bool ConsoleShelf::hasSelection() const {
-    return m_selected >= 0 && m_selected < static_cast<int>(m_tiles.size());
+void ConsoleShelf::onSelectionChanged() {
+    if (m_refreshing) {
+        return;
+    }
+    playSound(m_navSound);
+    updateInfo();
+    scheduleArtUpdate();
 }
 
-void ConsoleShelf::layoutShelf(bool animate) {
+const ShelfCatalogEntry* ConsoleShelf::selectedEntry() const {
+    const int entry = m_catalogView->currentEntry();
+    return entry < 0 ? nullptr : &m_catalog.entries()[entry];
+}
+
+int ConsoleShelf::selectedGameIndex() const {
+    const ShelfCatalogEntry* entry = selectedEntry();
+    if (!entry) {
+        return -1;
+    }
+    const auto& games = m_gameInfo->m_games;
+    const auto path = Common::FS::PathFromQString(entry->path);
+    const auto it = std::find_if(games.begin(), games.end(),
+                                 [&path](const GameInfo& game) { return game.path == path; });
+    return it == games.end() ? -1 : static_cast<int>(it - games.begin());
+}
+
+void ConsoleShelf::emitForSelected(void (ConsoleShelf::*signal)(int)) {
+    if (const int index = selectedGameIndex(); index >= 0) {
+        emit(this->*signal)(index);
+    }
+}
+
+void ConsoleShelf::openPanel(const QString& title, QWidget* source,
+                             std::function<void(bool)> onClosed) {
+    m_onPanelClosed = std::move(onClosed);
+    m_panel->open(title, source);
+    restoreFocus();
+}
+
+void ConsoleShelf::layoutShelf() {
     const int w = width();
     const int h = height();
     if (w <= 0 || h <= 0) {
@@ -478,111 +453,55 @@ void ConsoleShelf::layoutShelf(bool animate) {
     }
 
     m_background->setGeometry(rect());
-    m_tileLayer->setGeometry(rect());
-
     const int topHeight = m_topBar->sizeHint().height();
     m_topBar->setGeometry(0, 0, w, topHeight);
+    m_hints->setGeometry(0, h - HintHeight, w, HintHeight);
 
-    const int hintHeight = 40;
-    m_hints->setGeometry(0, h - hintHeight, w, hintHeight);
+    const int filterHeight = m_filterBar->sizeHint().height();
+    m_filterBar->setGeometry(0, topHeight + 2, w, filterHeight);
 
-    const int tileSize = std::clamp(static_cast<int>(h * 0.17), 72, 220);
-    const int bigSize = static_cast<int>(tileSize * 1.45);
-    const int spacing = std::max(12, tileSize / 7);
-    const int anchorX = std::max(24, static_cast<int>(w * 0.07));
-    const int rowCenter = topHeight + static_cast<int>(h * 0.15) + bigSize / 2;
+    const int margin = std::max(24, w / 28);
+    const int detailsWidth = w - 2 * margin;
+    const bool wide = detailsWidth - m_actionsBar->sizeHint().width() >= 320;
+    m_detailsLayout->setDirection(wide ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    const int detailsHeight = m_details->sizeHint().height();
+    const int detailsTop = h - HintHeight - detailsHeight - 14;
+    m_details->setGeometry(margin, detailsTop, detailsWidth, detailsHeight);
 
-    const int count = static_cast<int>(m_tiles.size());
-    for (int i = 0; i < count; ++i) {
-        ShelfTile* tile = m_tiles[i];
-        QRect target;
-        if (i == m_selected) {
-            target = QRect(anchorX, rowCenter - bigSize / 2, bigSize, bigSize);
-        } else if (i < m_selected) {
-            const int x = anchorX - (m_selected - i) * (tileSize + spacing);
-            target = QRect(x, rowCenter - tileSize / 2, tileSize, tileSize);
-        } else {
-            const int x = anchorX + bigSize + spacing + (i - m_selected - 1) * (tileSize + spacing);
-            target = QRect(x, rowCenter - tileSize / 2, tileSize, tileSize);
-        }
+    const int viewTop = topHeight + filterHeight + 12;
+    const QRect viewRect(0, viewTop, w, std::max(0, detailsTop - 10 - viewTop));
+    m_catalogView->setGeometry(viewRect);
+    m_empty->setGeometry(viewRect);
 
-        const bool visibleNow = target.right() > -bigSize && target.left() < w + bigSize;
-        const bool wasVisible = !tile->isHidden() && tile->geometry().right() > -bigSize &&
-                                tile->geometry().left() < w + bigSize;
+    const bool selected = selectedEntry() != nullptr;
+    m_empty->setVisible(!selected);
+    m_details->setVisible(selected);
+    m_filterBar->setVisible(!m_catalog.entries().empty());
 
-        QPropertyAnimation* anim = m_tileAnimations.value(tile);
-        if (anim) {
-            anim->stop();
-        }
-        if (!visibleNow && !wasVisible) {
-            tile->setGeometry(target);
-            tile->hide();
-            continue;
-        }
-        tile->show();
-        if (!animate || !wasVisible) {
-            tile->setGeometry(target);
-            continue;
-        }
-        if (!anim) {
-            anim = new QPropertyAnimation(tile, "geometry", tile);
-            anim->setDuration(AnimationMs);
-            anim->setEasingCurve(QEasingCurve::OutCubic);
-            m_tileAnimations.insert(tile, anim);
-        }
-        anim->setStartValue(tile->geometry());
-        anim->setEndValue(target);
-        anim->start();
-    }
-
-    const int infoTop = rowCenter + bigSize / 2 + 18;
-    const int infoWidth = w - anchorX * 2;
-    m_title->setGeometry(anchorX, infoTop, infoWidth, 44);
-    m_meta->setGeometry(anchorX, infoTop + 46, infoWidth, 26);
-    const int actionsTop = infoTop + 86;
-    m_actionsBar->setGeometry(anchorX, actionsTop, w - anchorX, m_actionsBar->sizeHint().height());
-
-    m_empty->setGeometry(0, topHeight, w, h - topHeight - hintHeight);
-
-    const bool empty = count == 0;
-    m_empty->setVisible(empty);
-    m_title->setVisible(!empty);
-    m_meta->setVisible(!empty);
-    m_actionsBar->setVisible(!empty);
+    m_panel->setGeometry(rect());
+    m_keyboard->setGeometry(rect());
 
     m_background->lower();
     m_hints->raise();
     m_topBar->raise();
-}
-
-void ConsoleShelf::select(int index, bool animate) {
-    const int count = static_cast<int>(m_tiles.size());
-    if (count == 0) {
-        return;
-    }
-    index = std::clamp(index, 0, count - 1);
-    if (index == m_selected) {
-        updateFocusVisuals();
-        return;
-    }
-    m_selected = index;
-    playSound(m_navSound);
-    layoutShelf(animate);
-    updateInfo();
-    updateFocusVisuals();
-    scheduleArtUpdate();
+    m_panel->raise();
+    m_keyboard->raise();
 }
 
 void ConsoleShelf::setArea(Area area) {
-    if (area != Area::System && !hasSelection()) {
+    if (area != Area::System && m_catalog.entries().empty()) {
         area = Area::System;
+    } else if ((area == Area::Games || area == Area::Actions) && !selectedEntry()) {
+        area = Area::Filters;
+    }
+    if (area != Area::Filters && m_search->hasFocus()) {
+        setFocus(Qt::OtherFocusReason);
     }
     if (m_area == area) {
         return;
     }
     m_area = area;
     updateFocusVisuals();
-    updateHints();
 }
 
 QList<QPushButton*> ConsoleShelf::visibleSystemButtons() const {
@@ -596,7 +515,7 @@ QList<QPushButton*> ConsoleShelf::visibleSystemButtons() const {
 }
 
 void ConsoleShelf::updateFocusVisuals() {
-    const auto setFocusProperty = [](QPushButton* button, bool focused) {
+    const auto setFocusProperty = [](QWidget* button, bool focused) {
         if (button->property("shelfFocus").toBool() == focused) {
             return;
         }
@@ -618,41 +537,45 @@ void ConsoleShelf::updateFocusVisuals() {
         setFocusProperty(m_actionButtons[i], m_area == Area::Actions && i == m_actionIndex);
     }
 
-    for (ShelfTile* tile : m_tiles) {
-        tile->setSelected(tile->index() == m_selected, m_area == Area::Games);
-    }
+    const bool filtering = m_area == Area::Filters;
+    setFocusProperty(m_search, filtering && m_filterIndex == SearchFilter);
+    setFocusProperty(m_sortButton, filtering && m_filterIndex == SortFilter);
+    m_letterBar->setFocusIndex(filtering ? m_filterIndex - FirstLetterFilter : -1);
+    m_catalogView->setFocused(m_area == Area::Games);
     updateHints();
 }
 
 void ConsoleShelf::updateInfo() {
-    if (!hasSelection()) {
+    const ShelfCatalogEntry* entry = selectedEntry();
+    if (!entry) {
         m_title->clear();
         m_meta->clear();
         return;
     }
-    const GameInfo& game = m_gameInfo->m_games[m_selected];
-    m_title->setText(QString::fromStdString(game.name));
+    m_title->setText(entry->name);
 
-    QStringList parts;
-    parts << QString::fromStdString(game.serial);
-    if (game.version != "Unknown") {
-        parts << tr("v%1").arg(QString::fromStdString(game.version));
+    QStringList parts{entry->serial};
+    if (!entry->version.isEmpty()) {
+        parts << tr("v%1").arg(entry->version);
     }
-    if (game.region != "Unknown") {
-        parts << QString::fromStdString(game.region);
+    if (!entry->region.isEmpty()) {
+        parts << entry->region;
     }
-    if (!game.size.empty()) {
-        parts << QString::fromStdString(game.size);
+    if (!entry->size.isEmpty()) {
+        parts << entry->size;
     }
-    if (!game.play_time.empty() && game.play_time != "Unknown" && game.play_time != "0") {
-        parts << tr("Played %1").arg(QString::fromStdString(game.play_time));
+    if (entry->playSeconds > 0) {
+        parts << tr("Played %1").arg(FormatPlayTime(entry->playSeconds));
+    }
+    if (entry->lastPlayed > 0) {
+        const QDate date = QDateTime::fromSecsSinceEpoch(entry->lastPlayed).date();
+        parts << tr("Last played %1").arg(QLocale().toString(date, QLocale::ShortFormat));
     }
     QString meta = parts.join("  ·  ").toHtmlEscaped();
-    const CompatibilityStatus status = game.compatibility.status;
-    if (status != CompatibilityStatus::Unknown) {
+    if (entry->status != CompatibilityStatus::Unknown) {
         meta += QString("  ·  <span style=\"color:%1;font-weight:600\">%2</span>")
-                    .arg(CompatColor(status).name(),
-                         m_compatInfo->GetCompatStatusString(status).toHtmlEscaped());
+                    .arg(ShelfCompatColor(entry->status).name(),
+                         m_compatInfo->GetCompatStatusString(entry->status).toHtmlEscaped());
     }
     m_meta->setText(meta);
 }
@@ -666,9 +589,10 @@ void ConsoleShelf::updateHints() {
     switch (m_area) {
     case Area::Games:
         hints << tr("%1 / Enter  Play").arg(accept) << tr("OPTIONS / Menu  Options")
-              << tr("△ / F2  Game Settings") << tr("□ / F3  Patches") << tr("L1 R1  Page")
-              << tr("SHARE / F1  Settings");
+              << tr("△ / F2  Game Settings") << tr("□ / F3  Patches") << tr("L1 R1  Skip")
+              << tr("Type to search") << tr("SHARE / F1  Settings");
         break;
+    case Area::Filters:
     case Area::Actions:
     case Area::System:
         hints << tr("%1 / Enter  Select").arg(accept) << tr("%1 / Esc  Back").arg(back);
@@ -693,6 +617,10 @@ void ConsoleShelf::updateRunningState() {
     if (running == m_gameRunning && m_runningStateKnown) {
         return;
     }
+    if (m_runningStateKnown) {
+        m_catalog.loadPlayRecords();
+        refreshCatalog();
+    }
     m_runningStateKnown = true;
     m_gameRunning = running;
     m_running->setText(running ? (m_lastLaunchedName.isEmpty()
@@ -713,18 +641,17 @@ void ConsoleShelf::updateRunningState() {
 }
 
 void ConsoleShelf::scheduleArtUpdate() {
-    m_background->setSelection(m_selected);
+    m_background->setSelection(std::max(0, m_catalogView->currentEntry()));
     m_artTimer->start();
 }
 
 void ConsoleShelf::loadArt() {
-    if (!hasSelection()) {
+    const ShelfCatalogEntry* entry = selectedEntry();
+    if (!entry) {
         m_background->setGameArt(QPixmap());
         return;
     }
-    const GameInfo& game = m_gameInfo->m_games[m_selected];
-    QString path;
-    Common::FS::PathToQString(path, game.pic_path);
+    const QString path = entry->picPath;
     if (QPixmap* cached = m_artCache.object(path)) {
         m_background->setGameArt(*cached);
         return;
@@ -755,12 +682,13 @@ void ConsoleShelf::stopMusic() {
 }
 
 void ConsoleShelf::activateCurrent() {
-    if (!hasSelection()) {
+    const int index = selectedGameIndex();
+    if (index < 0) {
         return;
     }
     playSound(m_acceptSound);
-    m_lastLaunchedName = QString::fromStdString(m_gameInfo->m_games[m_selected].name);
-    emit launchRequested(m_selected, {});
+    m_lastLaunchedName = selectedEntry()->name;
+    emit launchRequested(index, {});
 }
 
 void ConsoleShelf::triggerSystem(ShelfSystemAction action) {
@@ -769,13 +697,11 @@ void ConsoleShelf::triggerSystem(ShelfSystemAction action) {
 }
 
 void ConsoleShelf::openContextMenu(const QPoint& globalPos) {
-    if (!hasSelection() || m_contextMenuOpen) {
+    const int index = selectedGameIndex();
+    if (index < 0 || m_contextMenuOpen) {
         return;
     }
-    const int index = m_selected;
-    const GameInfo& game = m_gameInfo->m_games[index];
-    const bool favorite =
-        m_compatInfo->LoadFavorites().contains(QString::fromStdString(game.serial));
+    const ShelfCatalogEntry entry = *selectedEntry();
 
     const auto runAction = [this, index](GameAction action) {
         GuiContextMenus menus;
@@ -785,26 +711,24 @@ void ConsoleShelf::openContextMenu(const QPoint& globalPos) {
     };
 
     QMenu menu(this);
-    menu.setStyleSheet(QString("QMenu { font-size: 15px; padding: 6px; }"
-                               "QMenu::item { padding: 8px 28px; }"
-                               "QMenu::item:selected { background: %1; }")
-                           .arg(ColorCss(WithAlpha(m_theme.accent, 160))));
+    menu.setStyleSheet(menuStyle());
     menu.addAction(tr("Play"), this, [this]() { activateCurrent(); });
-    menu.addAction(tr("Play with global config only"), this, [this, index, runAction]() {
-        m_lastLaunchedName = QString::fromStdString(m_gameInfo->m_games[index].name);
+    menu.addAction(tr("Play with global config only"), this, [this, entry, runAction]() {
+        m_lastLaunchedName = entry.name;
         runAction(GameAction::LaunchGlobalConfig);
     });
     menu.addSeparator();
     menu.addAction(tr("Game Settings"), this, [this, index]() { emit gameConfigRequested(index); });
     menu.addAction(tr("Patches && Cheats"), this, [this, index]() { emit cheatsRequested(index); });
     menu.addAction(tr("Mods Manager"), this, [this, index]() { emit modsRequested(index); });
-    menu.addAction(favorite ? tr("Remove from Favorites") : tr("Add to Favorites"), this,
-                   [this, index, runAction, favorite]() {
+    menu.addSeparator();
+    menu.addAction(entry.favorite ? tr("Remove from Favorites") : tr("Add to Favorites"), this,
+                   [this, entry, runAction]() {
                        runAction(GameAction::ToggleFavorite);
-                       if (index < static_cast<int>(m_tiles.size())) {
-                           m_tiles[index]->setFavorite(!favorite);
-                       }
+                       m_catalog.setFavorite(entry.serial, !entry.favorite);
+                       refreshCatalog();
                    });
+    addCollectionActions(menu, entry);
     menu.addSeparator();
 
     QMenu* folders = menu.addMenu(tr("Open Folder"));
@@ -826,17 +750,121 @@ void ConsoleShelf::openContextMenu(const QPoint& globalPos) {
     menu.addAction(tr("More options in Classic View"), this,
                    [this]() { triggerSystem(ShelfSystemAction::ClassicUi); });
 
+    execMenu(menu, globalPos);
+}
+
+void ConsoleShelf::addCollectionActions(QMenu& menu, const ShelfCatalogEntry& entry) {
+    const QString serial = entry.serial;
+    QMenu* collections = menu.addMenu(tr("Collections"));
+    for (const QString& name : m_catalog.collections()) {
+        const bool included = m_catalog.inCollection(name, serial);
+        QAction* action = collections->addAction(
+            QString(name).replace("&", "&&"), this, [this, name, serial, included]() {
+                m_catalog.setInCollection(name, serial, !included);
+                refreshCatalog();
+            });
+        action->setCheckable(true);
+        action->setChecked(included);
+    }
+    collections->addSeparator();
+    collections->addAction(tr("New Collection..."), this, [this, serial]() {
+        m_keyboard->open(tr("Collection name"), {}, QLineEdit::Normal,
+                         [this, serial](const QString& text) {
+                             if (const QString name = text.trimmed(); !name.isEmpty()) {
+                                 m_catalog.setInCollection(name, serial, true);
+                                 refreshCatalog();
+                             }
+                         });
+    });
+
+    const ShelfCatalogRow* row = m_catalogView->currentRow();
+    if (!row || row->collection.isEmpty()) {
+        return;
+    }
+    const QString current = row->collection;
+    collections->addSeparator();
+    collections->addAction(tr("Rename This Collection..."), this, [this, current]() {
+        m_keyboard->open(tr("Collection name"), current, QLineEdit::Normal,
+                         [this, current](const QString& text) {
+                             m_catalog.renameCollection(current, text.trimmed());
+                             refreshCatalog();
+                         });
+    });
+    collections->addAction(tr("Delete This Collection"), this, [this, current]() {
+        m_catalog.removeCollection(current);
+        refreshCatalog();
+    });
+}
+
+QString ConsoleShelf::menuStyle() const {
+    return QString("QMenu { font-size: 15px; padding: 6px; }"
+                   "QMenu::item { padding: 8px 28px; }"
+                   "QMenu::item:selected { background: %1; }")
+        .arg(ColorCss(WithAlpha(m_theme.accent, 160)));
+}
+
+void ConsoleShelf::execMenu(QMenu& menu, const QPoint& globalPos) {
     m_contextMenuOpen = true;
     menu.exec(globalPos);
     m_contextMenuOpen = false;
     restoreFocus();
 }
 
+void ConsoleShelf::openSortMenu() {
+    m_filterIndex = SortFilter;
+    setArea(Area::Filters);
+    updateFocusVisuals();
+
+    QMenu menu(this);
+    menu.setStyleSheet(menuStyle());
+    for (int i = 0; i < static_cast<int>(ShelfSort::Count); ++i) {
+        const auto sort = static_cast<ShelfSort>(i);
+        QAction* action = menu.addAction(ShelfCatalog::sortName(sort), this, [this, sort]() {
+            m_sort = sort;
+            QSettings("shadPS4", "Emulator")
+                .setValue(QLatin1String(SortKey), static_cast<int>(sort));
+            refreshCatalog();
+        });
+        action->setCheckable(true);
+        action->setChecked(sort == m_sort);
+    }
+    execMenu(menu, m_sortButton->mapToGlobal(QPoint(0, m_sortButton->height())));
+}
+
+bool ConsoleShelf::isFilterEnabled(int index) const {
+    return index == SearchFilter || index == SortFilter ||
+           m_letterBar->isCellEnabled(index - FirstLetterFilter);
+}
+
+void ConsoleShelf::activateFilter() {
+    if (m_filterIndex == SearchFilter) {
+        m_keyboard->open(tr("Search games"), m_search->text(), QLineEdit::Normal,
+                         [this](const QString& text) { m_search->setText(text); });
+    } else if (m_filterIndex == SortFilter) {
+        openSortMenu();
+    } else {
+        playSound(m_acceptSound);
+        m_letterBar->toggle(m_filterIndex - FirstLetterFilter);
+    }
+}
+
 void ConsoleShelf::moveHorizontal(int delta) {
     switch (m_area) {
     case Area::Games:
-        select(m_selected + delta);
+        m_catalogView->moveColumn(delta);
         break;
+    case Area::Filters: {
+        int next = m_filterIndex + delta;
+        while (next > SearchFilter && next < SortFilter && !isFilterEnabled(next)) {
+            next += delta;
+        }
+        if (next >= SearchFilter && next <= SortFilter) {
+            m_filterIndex = next;
+            playSound(m_navSound);
+            updateFocusVisuals();
+        }
+        break;
+    }
     case Area::Actions: {
         const int next =
             std::clamp(m_actionIndex + delta, 0, static_cast<int>(m_actionButtons.size()) - 1);
@@ -864,6 +892,14 @@ bool ConsoleShelf::handlePadButton(PadButton button) {
     if (m_contextMenuOpen) {
         return false;
     }
+    if (m_keyboard->isVisible()) {
+        m_keyboard->handlePadButton(button);
+        return true;
+    }
+    if (m_panel->isVisible()) {
+        m_panel->handlePadButton(button);
+        return true;
+    }
 
     switch (button) {
     case PadButton::Left:
@@ -875,15 +911,25 @@ bool ConsoleShelf::handlePadButton(PadButton button) {
     case PadButton::Up:
         if (m_area == Area::Actions) {
             setArea(Area::Games);
-        } else if (m_area == Area::Games) {
+        } else if (m_area == Area::Filters) {
             setArea(Area::System);
+        } else if (m_area == Area::Games) {
+            if (m_catalogView->moveRow(-1)) {
+                return true;
+            }
+            setArea(Area::Filters);
         }
         playSound(m_navSound);
         return true;
     case PadButton::Down:
         if (m_area == Area::System) {
+            setArea(Area::Filters);
+        } else if (m_area == Area::Filters) {
             setArea(Area::Games);
         } else if (m_area == Area::Games) {
+            if (m_catalogView->moveRow(1)) {
+                return true;
+            }
             setArea(Area::Actions);
         }
         playSound(m_navSound);
@@ -895,6 +941,8 @@ bool ConsoleShelf::handlePadButton(PadButton button) {
             if (QPushButton* action = m_actionButtons.value(m_actionIndex)) {
                 action->click();
             }
+        } else if (m_area == Area::Filters) {
+            activateFilter();
         } else if (QPushButton* system = visibleSystemButtons().value(m_systemIndex)) {
             system->click();
         }
@@ -903,36 +951,31 @@ bool ConsoleShelf::handlePadButton(PadButton button) {
         playSound(m_backSound);
         if (m_area != Area::Games) {
             setArea(Area::Games);
+        } else {
+            m_catalogView->selectFirstRow();
         }
         return true;
     case PadButton::Options:
-        if (hasSelection()) {
-            ShelfTile* tile = m_tiles[m_selected];
-            openContextMenu(tile->mapToGlobal(QPoint(tile->width() / 2, tile->height() / 2)));
-        }
+        openContextMenu(m_catalogView->mapToGlobal(m_catalogView->currentCenter()));
         return true;
     case PadButton::Triangle:
-        if (hasSelection()) {
-            playSound(m_acceptSound);
-            emit gameConfigRequested(m_selected);
-        }
+        playSound(m_acceptSound);
+        emitForSelected(&ConsoleShelf::gameConfigRequested);
         return true;
     case PadButton::Square:
-        if (hasSelection()) {
-            playSound(m_acceptSound);
-            emit cheatsRequested(m_selected);
-        }
+        playSound(m_acceptSound);
+        emitForSelected(&ConsoleShelf::cheatsRequested);
         return true;
     case PadButton::Select:
         triggerSystem(ShelfSystemAction::Settings);
         return true;
     case PadButton::L1:
         setArea(Area::Games);
-        select(m_selected - PageStep);
+        m_catalogView->moveColumn(-PageStep);
         return true;
     case PadButton::R1:
         setArea(Area::Games);
-        select(m_selected + PageStep);
+        m_catalogView->moveColumn(PageStep);
         return true;
     default:
         return false;
@@ -951,40 +994,73 @@ void ConsoleShelf::keyPressEvent(QKeyEvent* event) {
         {Qt::Key_PageDown, PadButton::R1},
     };
 
-    if (event->key() == Qt::Key_Home || event->key() == Qt::Key_End) {
-        setArea(Area::Games);
-        select(event->key() == Qt::Key_Home ? 0 : static_cast<int>(m_tiles.size()) - 1);
+    if (m_keyboard->isVisible()) {
+        m_keyboard->handleKey(event);
         return;
     }
     const auto it = keys.constFind(event->key());
+    if (m_panel->isVisible()) {
+        if (it != keys.constEnd()) {
+            m_panel->handlePadButton(*it);
+        }
+        return;
+    }
+    if (event->key() == Qt::Key_Home || event->key() == Qt::Key_End) {
+        const int columns = static_cast<int>(m_catalog.entries().size());
+        setArea(Area::Games);
+        m_catalogView->moveColumn(event->key() == Qt::Key_Home ? -columns : columns);
+        return;
+    }
+    if (it != keys.constEnd() && *it == PadButton::Accept && m_area == Area::Filters &&
+        m_filterIndex == SearchFilter) {
+        m_search->setFocus(Qt::OtherFocusReason);
+        return;
+    }
     if (it != keys.constEnd() && handlePadButton(*it)) {
         event->accept();
         return;
     }
-    QWidget::keyPressEvent(event);
-}
-
-void ConsoleShelf::wheelEvent(QWheelEvent* event) {
-    const QPoint delta = event->angleDelta();
-    const int step = (std::abs(delta.y()) >= std::abs(delta.x()) ? delta.y() : -delta.x());
-    if (step == 0) {
+    const QString text = event->text();
+    const bool typing = !text.isEmpty() && text[0].isPrint() &&
+                        !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier));
+    if (typing && !m_catalog.entries().empty()) {
+        m_search->setFocus(Qt::OtherFocusReason);
+        m_search->insert(text);
         return;
     }
-    setArea(Area::Games);
-    select(m_selected + (step > 0 ? -1 : 1));
-    event->accept();
+    QWidget::keyPressEvent(event);
 }
 
 bool ConsoleShelf::eventFilter(QObject* watched, QEvent* event) {
     if (watched == parentWidget() && event->type() == QEvent::Resize) {
         setGeometry(parentWidget()->rect());
     }
+    if (watched == m_search && event->type() == QEvent::FocusIn) {
+        m_filterIndex = SearchFilter;
+        setArea(Area::Filters);
+        updateFocusVisuals();
+    }
+    if (watched == m_search && event->type() == QEvent::KeyPress) {
+        switch (static_cast<QKeyEvent*>(event)->key()) {
+        case Qt::Key_Escape:
+            m_search->clear();
+            [[fallthrough]];
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+        case Qt::Key_Down:
+            setFocus(Qt::OtherFocusReason);
+            setArea(Area::Games);
+            return true;
+        default:
+            break;
+        }
+    }
     return QWidget::eventFilter(watched, event);
 }
 
 void ConsoleShelf::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    layoutShelf(false);
+    layoutShelf();
 }
 
 void ConsoleShelf::showEvent(QShowEvent* event) {
@@ -1006,7 +1082,11 @@ void ConsoleShelf::showShelf() {
     }
     show();
     raise();
-    layoutShelf(false);
+    if (m_catalog.entries().empty()) {
+        layoutShelf();
+    } else {
+        rebuild();
+    }
     restoreFocus();
 }
 

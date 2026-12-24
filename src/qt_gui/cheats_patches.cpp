@@ -190,6 +190,7 @@ void CheatsPatches::setupUI() {
     });
 
     QPushButton* closeButton = new QPushButton(tr("Close"));
+    closeButton->setObjectName("closeButton");
     connect(closeButton, &QPushButton::clicked, [this]() { QWidget::close(); });
 
     controlLayout->addWidget(downloadButton);
@@ -277,6 +278,7 @@ void CheatsPatches::setupUI() {
     });
 
     QPushButton* saveButton = new QPushButton(tr("Save"));
+    saveButton->setObjectName("saveButton");
     connect(saveButton, &QPushButton::clicked, this, &CheatsPatches::onSaveButtonClicked);
 
     patchesControlLayout->addWidget(deletePatchButton);

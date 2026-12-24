@@ -1525,6 +1525,10 @@ set(QT_GUI src/qt_gui/about_dialog.cpp
            src/qt_gui/gamepad_navigator.h
            src/qt_gui/shelf_background.cpp
            src/qt_gui/shelf_background.h
+           src/qt_gui/shelf_catalog.cpp
+           src/qt_gui/shelf_catalog.h
+           src/qt_gui/shelf_panel.cpp
+           src/qt_gui/shelf_panel.h
            src/qt_gui/shelf_shader.cpp
            src/qt_gui/shelf_shader.h
            src/qt_gui/shelf_theme.cpp

@@ -7,6 +7,7 @@
 #include <optional>
 #include <QByteArray>
 #include <QColor>
+#include <QImage>
 #include <QPointF>
 #include <QString>
 #include <QStringList>
@@ -56,6 +57,11 @@ struct ShelfTheme {
     QColor subtext{176, 196, 222};
     QColor panel{0, 0, 0, 150};
 
+    // Degrees added to the hue of rendered layers. Shaders get the accent before the shift because
+    // their output is shifted as a whole.
+    int hueShift = 0;
+    QColor shaderAccent = accent;
+
     QVector<ShelfLayer> layers;
 
     QString music;
@@ -79,9 +85,13 @@ struct ShelfThemeIndexEntry {
 
 namespace ShelfThemes {
 
+// The color slider position that leaves a theme as its author made it.
+constexpr int NeutralHue = 215;
+
 QString ThemesRoot();
 QStringList InstalledThemes();
 ShelfTheme Current();
+QImage ShiftImageHue(const QImage& image, int degrees);
 QString FolderNameFor(const QString& themeName);
 QVector<ShelfThemeIndexEntry> ParseIndex(const QByteArray& xml, QString* error = nullptr);
 bool InstallFromZip(const QByteArray& zip, const QString& folderName, QString* error = nullptr);

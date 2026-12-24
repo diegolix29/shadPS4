@@ -112,6 +112,26 @@ The catalog URL (editable in the Themes dialog) points to an XML index:
 | Patches & cheats        | Square              | F3                |
 | Global settings         | SHARE / touchpad    | F1                |
 | Jump 6 games            | L1 / R1             | Page Up / Down    |
+| Search                  | Cross on the search box | Just start typing |
+
+Games are organized in rows: Favorites, Last Played, your collections, All Games, Never Played,
+then one row per compatibility status and region. Up/Down changes row, Left/Right moves inside it,
+and Circle returns to the first row. The bar above the rows has the search box, the A-Z toggles
+(several letters can be on at once, **A-Z** clears them) and the sort order. Collections are created
+from a game's options menu.
+
+Settings, game settings and cheats/patches open inside the shelf:
+
+| Action                  | Controller          | Keyboard          |
+|-------------------------|---------------------|-------------------|
+| Move / change a value   | D-pad / left stick  | Arrow keys        |
+| Edit / open the list    | Cross               | Enter, Space      |
+| Switch tab              | L1 / R1             | Page Up / Down    |
+| Save                    | OPTIONS             | Menu key          |
+| Close                   | Circle              | Esc, Backspace    |
+
+The color slider in the top bar shifts the hue of the whole theme, including images, videos and
+shaders. It snaps to the position that shows the theme's original colors.
 
 Cross and Circle follow the X/O swap setting. In dialogs and menus the controller works too:
 the D-pad moves focus, Cross activates, Circle closes, and L1/R1 switch tabs.

@@ -39,6 +39,7 @@ public:
     void setChannel0(const QImage& image);
     void setAccent(const QColor& accent);
     void setSelection(int selection);
+    void setHueShift(int degrees);
     QImage render(const QSize& size, float time, float delta, const QPointF& mouse);
 
 private:
@@ -80,5 +81,6 @@ private:
     bool m_artDirty = false;
     QColor m_accent{61, 139, 255};
     int m_selection = 0;
+    int m_hueShift = 0;
     int m_frame = 0;
 };

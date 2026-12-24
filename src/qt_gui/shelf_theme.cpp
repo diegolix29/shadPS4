@@ -112,10 +112,8 @@ std::optional<ShelfLayer::Type> ParseLayerType(const QString& type) {
     return *it;
 }
 
-constexpr int BuiltInBaseHue = 215;
-
 QColor ShiftHue(const QColor& color, int hue) {
-    const int shifted = ((color.hsvHue() + hue - BuiltInBaseHue) % 360 + 360) % 360;
+    const int shifted = ((color.hsvHue() + hue - ShelfThemes::NeutralHue) % 360 + 360) % 360;
     return QColor::fromHsv(shifted, color.hsvSaturation(), color.value(), color.alpha());
 }
 
@@ -138,6 +136,7 @@ ShelfTheme ShelfTheme::BuiltIn() {
     const int hue = Config::getShelfDefaultHue();
     theme.accent = ShiftHue(theme.accent, hue);
     theme.subtext = ShiftHue(theme.subtext, hue);
+    theme.shaderAccent = theme.accent;
 
     ShelfLayer gradient;
     gradient.type = ShelfLayer::Type::Gradient;
@@ -338,10 +337,79 @@ ShelfTheme Current() {
     const QString folder = QString::fromStdString(Config::getShelfTheme());
     if (!folder.isEmpty()) {
         if (auto theme = ShelfTheme::Load(QDir(ThemesRoot()).filePath(folder))) {
+            const int hue = Config::getShelfDefaultHue();
+            theme->hueShift = hue - NeutralHue;
+            theme->shaderAccent = theme->accent;
+            for (QColor* color : {&theme->accent, &theme->text, &theme->subtext, &theme->panel}) {
+                *color = ShiftHue(*color, hue);
+            }
+            for (ShelfLayer& layer : theme->layers) {
+                layer.color = ShiftHue(layer.color, hue);
+                layer.color2 = ShiftHue(layer.color2, hue);
+            }
             return *theme;
         }
     }
     return ShelfTheme::BuiltIn();
+}
+
+QImage ShiftImageHue(const QImage& image, int degrees) {
+    if (degrees == 0 || image.isNull()) {
+        return image;
+    }
+    // Hue in 1/256ths of a 60 degree sector.
+    constexpr int Sector = 256;
+    constexpr int FullTurn = 6 * Sector;
+    const int shift = ((degrees * Sector / 60) % FullTurn + FullTurn) % FullTurn;
+
+    QImage result = image.convertToFormat(QImage::Format_ARGB32);
+    for (int y = 0; y < result.height(); ++y) {
+        QRgb* line = reinterpret_cast<QRgb*>(result.scanLine(y));
+        for (int x = 0; x < result.width(); ++x) {
+            const int r = qRed(line[x]);
+            const int g = qGreen(line[x]);
+            const int b = qBlue(line[x]);
+            const int high = std::max({r, g, b});
+            const int low = std::min({r, g, b});
+            const int delta = high - low;
+            if (delta == 0) {
+                continue;
+            }
+            int hue = 0;
+            if (high == r) {
+                hue = (g - b) * Sector / delta + FullTurn;
+            } else if (high == g) {
+                hue = (b - r) * Sector / delta + 2 * Sector;
+            } else {
+                hue = (r - g) * Sector / delta + 4 * Sector;
+            }
+            hue = (hue + shift) % FullTurn;
+            const int rising = low + delta * (hue % Sector) / Sector;
+            const int falling = high - delta * (hue % Sector) / Sector;
+            const int alpha = qAlpha(line[x]);
+            switch (hue / Sector) {
+            case 0:
+                line[x] = qRgba(high, rising, low, alpha);
+                break;
+            case 1:
+                line[x] = qRgba(falling, high, low, alpha);
+                break;
+            case 2:
+                line[x] = qRgba(low, high, rising, alpha);
+                break;
+            case 3:
+                line[x] = qRgba(low, falling, high, alpha);
+                break;
+            case 4:
+                line[x] = qRgba(rising, low, high, alpha);
+                break;
+            default:
+                line[x] = qRgba(high, low, falling, alpha);
+                break;
+            }
+        }
+    }
+    return result;
 }
 
 QString FolderNameFor(const QString& themeName) {

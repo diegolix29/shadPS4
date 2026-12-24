@@ -699,9 +699,8 @@ void MainWindow::CreateConsoleShelf() {
 
     connect(m_shelf, &ConsoleShelf::launchRequested, this,
             [this](int index, const QStringList& args) { StartGameByIndex(index, args); });
-    connect(m_shelf, &ConsoleShelf::gameConfigRequested, this,
-            &MainWindow::onHubMenuGameConfigRequested);
-    connect(m_shelf, &ConsoleShelf::cheatsRequested, this, &MainWindow::onOpenCheatsRequested);
+    connect(m_shelf, &ConsoleShelf::gameConfigRequested, this, &MainWindow::OpenShelfGameConfig);
+    connect(m_shelf, &ConsoleShelf::cheatsRequested, this, &MainWindow::OpenShelfCheats);
     connect(m_shelf, &ConsoleShelf::modsRequested, this,
             &MainWindow::onHubMenuOpenModsManagerRequested);
     connect(m_shelf, &ConsoleShelf::deleteShaderCacheRequested, this, [this](int index) {
@@ -724,12 +723,54 @@ void MainWindow::CreateConsoleShelf() {
     SetConsoleShelfMode(Config::getConsoleShelfUI());
 }
 
+void MainWindow::OpenShelfSettings() {
+    // The shelf never runs the dialog's own event loop, so it must not start the SDL polling
+    // thread that closing the window would stop.
+    constexpr bool skip_event_polling = true;
+    auto* dialog = new SettingsDialog(m_compat_info, m_ipc_client, this, skip_event_polling);
+    connect(dialog, &SettingsDialog::LanguageChanged, this, &MainWindow::OnLanguageChanged);
+    connect(dialog, &SettingsDialog::CompatibilityChanged, this, &MainWindow::RefreshGameTable);
+    connect(dialog, &SettingsDialog::BackgroundOpacityChanged, this,
+            [](int opacity) { Config::setBackgroundImageOpacity(opacity); });
+    m_shelf->openPanel(tr("Settings"), dialog, [this](bool saved) {
+        if (saved) {
+            RefreshGameTable();
+            restoreShelfFocus();
+        }
+    });
+}
+
+void MainWindow::OpenShelfGameConfig(int index) {
+    if (index < 0 || index >= m_game_info->m_games.size()) {
+        return;
+    }
+    const GameInfo& game = m_game_info->m_games[index];
+    m_shelf->openPanel(
+        tr("Game Settings - %1").arg(QString::fromStdString(game.name)),
+        new GameSpecificDialog(m_compat_info, m_ipc_client, this, game.serial, false, ""));
+}
+
+void MainWindow::OpenShelfCheats(int index) {
+    if (index < 0 || index >= m_game_info->m_games.size()) {
+        return;
+    }
+    const GameInfo& game = m_game_info->m_games[index];
+    const QString name = QString::fromStdString(game.name);
+    auto* cheats =
+        new CheatsPatches(name, QString::fromStdString(game.serial), m_ipc_client,
+                          QString::fromStdString(game.version), QString::fromStdString(game.size),
+                          QPixmap::fromImage(game.icon), this);
+    cheats->setWindowFlags(Qt::Window | Qt::Dialog);
+    m_shelf->openPanel(tr("Cheats / Patches - %1").arg(name), cheats);
+}
+
 void MainWindow::SetConsoleShelfMode(bool enabled) {
     if (!m_shelf) {
         return;
     }
     m_consoleShelfAct->setChecked(enabled);
     if (enabled) {
+        ui->mw_searchbar->clear();
         m_shelf->showShelf();
     } else {
         m_shelf->hideShelf();
@@ -743,8 +784,10 @@ void MainWindow::SetConsoleShelfMode(bool enabled) {
 }
 
 void MainWindow::UpdateShelfWindowChrome() {
-    const bool immersive = m_shelf && m_shelf->isVisible() && isFullScreen();
-    ui->menuBar->setVisible(!immersive);
+    const bool onShelf = m_shelf && !m_shelf->isHidden();
+    const bool immersive = onShelf && isFullScreen();
+    ui->menuBar->setVisible(!onShelf);
+    ui->toolBar->setVisible(!onShelf);
     if (statusBar) {
         statusBar->setVisible(!immersive);
     }
@@ -760,7 +803,7 @@ void MainWindow::changeEvent(QEvent* event) {
 void MainWindow::HandleShelfSystemAction(ShelfSystemAction action) {
     switch (action) {
     case ShelfSystemAction::Settings:
-        openSettingsWindow();
+        OpenShelfSettings();
         break;
     case ShelfSystemAction::Themes: {
         ShelfThemeDialog dialog(this);
