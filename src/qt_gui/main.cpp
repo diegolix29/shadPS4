@@ -369,11 +369,10 @@ int main(int argc, char* argv[]) {
         }
 
         if (!modsFolder.has_value()) {
-            auto base_folder =
-                std::filesystem::is_directory(eboot_path) ||
-                        Core::FileSys::IsZArchiveFile(eboot_path)
-                    ? Core::FileSys::StripZArchiveExtension(eboot_path)
-                    : eboot_path.parent_path();
+            auto base_folder = std::filesystem::is_directory(eboot_path) ||
+                                       Core::FileSys::IsZArchiveFile(eboot_path)
+                                   ? Core::FileSys::StripZArchiveExtension(eboot_path)
+                                   : eboot_path.parent_path();
             auto parent = base_folder.parent_path();
             auto game_folder_name = base_folder.filename().string();
 

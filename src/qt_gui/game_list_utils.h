@@ -90,8 +90,8 @@ public:
 
         std::vector<std::filesystem::path> roots{game.path};
         for (const auto suffix : {"-UPDATE", "-patch"}) {
-            if (auto root = Core::FileSys::ResolveGameRoot(
-                    Core::FileSys::OverlayPath(game.path, suffix))) {
+            if (auto root =
+                    Core::FileSys::ResolveGameRoot(Core::FileSys::OverlayPath(game.path, suffix))) {
                 roots.push_back(*root);
                 break;
             }
@@ -102,8 +102,7 @@ public:
         const QString cacheName =
             QStringLiteral("size_cache_%1.txt")
                 .arg(QString::fromLatin1(
-                    QCryptographicHash::hash(gamePath.toUtf8(), QCryptographicHash::Sha1)
-                        .toHex()));
+                    QCryptographicHash::hash(gamePath.toUtf8(), QCryptographicHash::Sha1).toHex()));
         QDir cacheDir =
             QDir(Common::FS::GetUserPath(Common::FS::PathType::MetaDataDir) / game.serial);
         if (!cacheDir.exists()) {
