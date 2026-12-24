@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <mutex>
-#include <queue>
 #include <vector>
+#include <queue>
 
 #include "common/config.h"
 #include "common/logging/log.h"

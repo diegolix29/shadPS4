@@ -3,10 +3,13 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QImage>
 #include <QPixmap>
+#include <QThreadPool>
 #include <QVector>
 #include <QWidget>
 
@@ -58,8 +61,21 @@ private:
     void seedParticles(LayerState& state);
     void advance();
     void renderShaders(qreal dt);
-    void paintLayer(QPainter& p, LayerState& state);
-    void paintGameArt(QPainter& p, const LayerState& state);
+    // Consecutive layers that do not change between frames, merged into one image.
+    struct StaticRun {
+        int end = 0;
+        QImage image;
+    };
+
+    QSize pixelSize() const;
+    bool isStatic(const LayerState& state) const;
+    void invalidateFrame();
+    void invalidateStaticLayers();
+    void renderFrame();
+    void renderBands(QImage& target, const std::function<void(QPainter&)>& paint);
+    void paintLayers(QPainter& p, int begin, int end) const;
+    void paintLayer(QPainter& p, const LayerState& state) const;
+    void paintGameArt(QPainter& p, const LayerState& state) const;
     QPixmap prepareArt(const QPixmap& art, qreal blur) const;
 
     QVector<LayerState> m_layers;
@@ -69,6 +85,11 @@ private:
     qreal m_time = 0.0;
     qreal m_lastTick = 0.0;
     bool m_animating = false;
+
+    QThreadPool m_renderPool;
+    QImage m_frame;
+    bool m_frameDirty = true;
+    QHash<int, StaticRun> m_staticRuns;
 
     QPixmap m_artSource;
     QPixmap m_art;

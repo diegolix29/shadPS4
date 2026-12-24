@@ -40,7 +40,9 @@ public:
     void setAccent(const QColor& accent);
     void setSelection(int selection);
     void setHueShift(int degrees);
-    QImage render(const QSize& size, float time, float delta, const QPointF& mouse);
+    // Draws at `size` and returns the image scaled to `outputSize`.
+    QImage render(const QSize& size, const QSize& outputSize, float time, float delta,
+                  const QPointF& mouse);
 
 private:
     struct Program {
@@ -60,6 +62,7 @@ private:
     bool link(Program& program, const QByteArray& version, const QString& common,
               const ShelfShaderProgramSource::Pass& pass, bool isImage, QString* error);
     void resizeTargets(const QSize& size);
+    void resizeScaled(const QSize& size);
     GLuint createTexture(const QSize& size, GLenum internalFormat, GLenum type);
     void uploadChannel();
     void draw(const Program& program, GLuint target, const QSize& size, float time, float delta,
@@ -72,11 +75,14 @@ private:
     Program m_image;
     GLuint m_vao = 0;
     GLuint m_fbo = 0;
+    GLuint m_scaledFbo = 0;
     GLuint m_output = 0;
+    GLuint m_scaled = 0;
     GLuint m_art = 0;
     GLuint m_blank = 0;
     GLenum m_bufferFormat = GL_RGBA16F;
     QSize m_size;
+    QSize m_scaledSize;
     QImage m_artImage;
     bool m_artDirty = false;
     QColor m_accent{61, 139, 255};

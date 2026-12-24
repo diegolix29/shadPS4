@@ -26,8 +26,13 @@ enum class PadButton {
     Square,
     L1,
     R1,
+    L2,
+    R2,
     Count,
 };
+
+// Windows with this property move the focus themselves when they receive an arrow key.
+constexpr auto ShelfPageProperty = "shelfPage";
 
 class PadInputHandler {
 public:
@@ -46,6 +51,9 @@ public:
     static GamepadNavigator* Instance();
 
     void setHandler(PadInputHandler* handler);
+    // Leaves the gamepad alone while `window` is visible, because it is waiting for a button to
+    // map.
+    void setInputCapture(QWidget* window);
     bool isConnected() const {
         return m_gamepad != nullptr;
     }
@@ -69,6 +77,7 @@ private:
     SDL_Gamepad* m_gamepad = nullptr;
     QTimer* m_timer = nullptr;
     PadInputHandler* m_handler = nullptr;
+    QPointer<QWidget> m_captureWindow;
     bool m_sdlReady = false;
     int m_connectionCheckCountdown = 0;
 

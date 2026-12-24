@@ -135,7 +135,7 @@ GraphicsPipeline::GraphicsPipeline(
         vk::PipelineTessellationStateCreateInfo{
             .patchControlPoints =
                 is_rect_list ? 3U : (is_quad_list ? 4U : key.patch_control_points),
-        };
+    };
 
     st->rasterization = vk::PipelineRasterizationStateCreateInfo{
         .depthClampEnable = key.depth_clamp_enable &&
@@ -290,7 +290,7 @@ GraphicsPipeline::GraphicsPipeline(
     const auto& subgroup_size_ci = st->subgroup_size_ci =
         vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo{
             .requiredSubgroupSize = 64,
-        };
+    };
     for (auto& stage : shader_stages) {
         stage.pNext = instance.IsSubgroupSize64Supported() ? &subgroup_size_ci : nullptr;
     }

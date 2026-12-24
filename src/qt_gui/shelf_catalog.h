@@ -5,7 +5,6 @@
 
 #include <vector>
 #include <QCache>
-#include <QColor>
 #include <QCoreApplication>
 #include <QHash>
 #include <QImage>
@@ -16,9 +15,32 @@
 #include <QWidget>
 
 #include "compatibility_info.h"
+#include "shelf_common.h"
+#include "shelf_theme.h"
 
 class GameInfoClass;
 class QVariantAnimation;
+
+enum class ShelfSystemAction {
+    Settings,
+    Themes,
+    Controllers,
+    Keyboard,
+    Hotkeys,
+    InstallPkg,
+    Refresh,
+    Fullscreen,
+    ClassicUi,
+    StopGame,
+    RestartGame,
+};
+
+struct ShelfSystemTile {
+    ShelfSystemAction action;
+    QString name;
+    QString description;
+    QPixmap icon;
+};
 
 struct ShelfCatalogEntry {
     QString path;
@@ -41,9 +63,10 @@ struct ShelfCatalogEntry {
 struct ShelfCatalogRow {
     QString key;
     QString title;
-    QString emptyText;
     QString collection;
+    // Indices into the catalog, or into the system tiles for the system row.
     std::vector<int> entries;
+    bool system = false;
 };
 
 enum class ShelfSort { Name, LastPlayed, PlayTime, Size, Compatibility, Count };
@@ -86,22 +109,26 @@ private:
     QMap<QString, QStringList> m_collections;
 };
 
-// Stacked rows of covers. The current row is kept in the vertical center and the current cover in
-// the horizontal center; rows that fit on screen are centered as a whole.
+// Carousel that shows one row at a time. The current tile is always in the center and larger than
+// its neighbors, and the strip above it names the rows. System tiles are listed in a row of their
+// own.
 class ShelfCatalogView : public QWidget {
     Q_OBJECT
 
 public:
     explicit ShelfCatalogView(const ShelfCatalog& catalog, QWidget* parent);
 
-    void setRows(std::vector<ShelfCatalogRow> rows);
+    void setRows(std::vector<ShelfCatalogRow> rows, std::vector<ShelfSystemTile> systemTiles);
     void clearCovers();
-    void setColors(const QColor& accent, const QColor& text, const QColor& subtext);
+    void setTheme(const ShelfTheme& theme);
     void setFocused(bool focused);
 
+    bool hasSelection() const {
+        return currentRow() != nullptr;
+    }
     int currentEntry() const;
+    const ShelfSystemTile* currentSystemTile() const;
     const ShelfCatalogRow* currentRow() const;
-    QPoint currentCenter() const;
     bool moveRow(int delta);
     bool moveColumn(int delta);
     bool selectFirstRow();
@@ -110,7 +137,7 @@ signals:
     void selectionChanged();
     void clicked();
     void activated();
-    void contextRequested(const QPoint& globalPos);
+    void contextRequested();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -121,42 +148,39 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
 
 private:
-    struct RowScroll {
-        qreal value = 0;
-        qreal from = 0;
-        qreal to = 0;
-    };
-
     void select(int row, int column);
     bool selectAt(const QPoint& pos);
     void updateMetrics();
     void updateTargets(bool animate);
     void applyAnimation(qreal progress);
-    int rowHeight(int row) const;
-    int rowTop(int row) const;
     int columnFor(int row) const;
-    QRectF tileRect(int row, int column) const;
+    QString tileKey(int row, int column) const;
+    QRectF stripRect() const;
+    QRectF tileRect(int column) const;
     QPixmap coverFor(int entry);
-    void paintTile(QPainter& p, int row, int column, bool selected);
+    void paintTile(QPainter& p, int column, bool selected);
+    void paintGame(QPainter& p, int entry, const QRectF& tile);
+    void paintSystemTile(QPainter& p, const ShelfSystemTile& system, const QRectF& tile);
 
     const ShelfCatalog& m_catalog;
     std::vector<ShelfCatalogRow> m_rows;
+    std::vector<ShelfSystemTile> m_systemTiles;
     std::vector<int> m_columns;
-    std::vector<RowScroll> m_scrolls;
-    RowScroll m_vertical;
-    QHash<QString, QString> m_rememberedPaths;
+    QStringList m_labels;
+    QHash<QString, QString> m_rememberedTiles;
     QCache<int, QPixmap> m_covers;
-    QVariantAnimation* m_animation = nullptr;
 
-    QColor m_accent;
-    QColor m_text;
-    QColor m_subtext;
+    QVariantAnimation* m_animation = nullptr;
+    ShelfAnimatedValue m_position;
+    ShelfAnimatedValue m_stripPosition;
+    ShelfAnimatedValue m_rowShift;
+
+    ShelfTheme m_theme;
     int m_row = -1;
     int m_tileSize = 0;
-    int m_spacing = 0;
     int m_wheelRemainder = 0;
     bool m_focused = false;
-    bool m_pressedCover = false;
+    bool m_pressedTile = false;
 };
 
 class ShelfLetterBar : public QWidget {

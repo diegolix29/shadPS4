@@ -24,6 +24,9 @@ public:
 signals:
     void themeChanged();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void refreshCatalog();
     void rebuildList();
@@ -36,6 +39,7 @@ private:
     QNetworkAccessManager* m_network = nullptr;
     QLineEdit* m_indexUrl = nullptr;
     QListWidget* m_list = nullptr;
+    QLabel* m_description = nullptr;
     QLabel* m_status = nullptr;
     QPushButton* m_applyButton = nullptr;
     QPushButton* m_removeButton = nullptr;

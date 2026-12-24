@@ -84,8 +84,9 @@ ShelfShaderRenderer::~ShelfShaderRenderer() {
     glDeleteProgram(m_image.id);
     glDeleteVertexArrays(1, &m_vao);
     glDeleteFramebuffers(1, &m_fbo);
-    const GLuint textures[] = {m_output, m_art, m_blank};
-    glDeleteTextures(3, textures);
+    glDeleteFramebuffers(1, &m_scaledFbo);
+    const GLuint textures[] = {m_output, m_scaled, m_art, m_blank};
+    glDeleteTextures(4, textures);
     m_context->doneCurrent();
 }
 
@@ -206,6 +207,7 @@ bool ShelfShaderRenderer::init(const ShelfShaderProgramSource& source, QString* 
 
     glGenVertexArrays(1, &m_vao);
     glGenFramebuffers(1, &m_fbo);
+    glGenFramebuffers(1, &m_scaledFbo);
 
     const quint32 black = 0xFF000000;
     glGenTextures(1, &m_blank);
@@ -299,6 +301,17 @@ void ShelfShaderRenderer::resizeTargets(const QSize& size) {
     }
 }
 
+void ShelfShaderRenderer::resizeScaled(const QSize& size) {
+    if (size == m_scaledSize) {
+        return;
+    }
+    m_scaledSize = size;
+    glDeleteTextures(1, &m_scaled);
+    m_scaled = createTexture(size, GL_RGBA8, GL_UNSIGNED_BYTE);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_scaledFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_scaled, 0);
+}
+
 GLuint ShelfShaderRenderer::resolveChannel(const QString& name, QSize* size) const {
     if (name == QLatin1String("gameart") && !m_artImage.isNull()) {
         *size = m_artImage.size();
@@ -364,15 +377,16 @@ void ShelfShaderRenderer::draw(const Program& program, GLuint target, const QSiz
     glBindVertexArray(0);
 }
 
-QImage ShelfShaderRenderer::render(const QSize& size, float time, float delta,
-                                   const QPointF& mouse) {
-    if (!m_image.id || size.isEmpty() || !makeCurrent()) {
+QImage ShelfShaderRenderer::render(const QSize& size, const QSize& outputSize, float time,
+                                   float delta, const QPointF& mouse) {
+    if (!m_image.id || size.isEmpty() || outputSize.isEmpty() || !makeCurrent()) {
         return {};
     }
     if (m_artDirty) {
         uploadChannel();
     }
     resizeTargets(size);
+    resizeScaled(outputSize);
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
 
@@ -384,10 +398,24 @@ QImage ShelfShaderRenderer::render(const QSize& size, float time, float delta,
     draw(m_image, m_output, size, time, delta, mouse);
     ++m_frame;
 
-    QImage frame(size, QImage::Format_RGBA8888);
+    // OpenGL images start at the bottom, so this flips the frame as well.
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_scaledFbo);
+    glBlitFramebuffer(0, 0, size.width(), size.height(), 0, outputSize.height(), outputSize.width(),
+                      0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_scaledFbo);
+
+    QImage frame(outputSize, QImage::Format_RGB32);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
-    glReadPixels(0, 0, size.width(), size.height(), GL_RGBA, GL_UNSIGNED_BYTE, frame.bits());
+    if (m_context->isOpenGLES()) {
+        frame.convertTo(QImage::Format_RGBX8888);
+        glReadPixels(0, 0, outputSize.width(), outputSize.height(), GL_RGBA, GL_UNSIGNED_BYTE,
+                     frame.bits());
+    } else {
+        glReadPixels(0, 0, outputSize.width(), outputSize.height(), GL_BGRA, GL_UNSIGNED_BYTE,
+                     frame.bits());
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     m_context->doneCurrent();
-    return frame.mirrored(false, true);
+    return frame;
 }

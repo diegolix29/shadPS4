@@ -7,7 +7,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 The Console Shelf (the default home view) draws an animated background described by a
 `theme.xml` file. Themes live in `<user dir>/custom_themes/shelf/<folder>/` and can be downloaded
-from a catalog inside the app (top row **Themes**).
+from a catalog inside the app (**Themes** tile in the System category).
 
 ## theme.xml
 
@@ -111,12 +111,16 @@ The catalog URL (editable in the Themes dialog) points to an XML index:
 | Game settings           | Triangle            | F2                |
 | Patches & cheats        | Square              | F3                |
 | Global settings         | SHARE / touchpad    | F1                |
-| Jump 6 games            | L1 / R1             | Page Up / Down    |
+| Previous / next category | L1 / R1            | Page Up / Down    |
+| Jump 6 games            | L2 / R2             | Home / End go to the first / last one |
 | Search                  | Cross on the search box | Just start typing |
 
-Games are organized in rows: Favorites, Last Played, your collections, All Games, Never Played,
-then one row per compatibility status and region. Up/Down changes row, Left/Right moves inside it,
-and Circle returns to the first row. The bar above the rows has the search box, the A-Z toggles
+Games are shown in a carousel, one category at a time: Favorites, Last Played, your collections,
+All Games, Never Played, then one per compatibility status and region. Empty categories are left
+out. The first category, **System**, has a tile for Settings, Themes, Controllers and the other
+emulator options, which open like a game. Left/Right moves the carousel, L1/R1 changes category,
+Down goes to the buttons of the selected tile, Up goes to the search bar, and Circle returns to the
+first games category. The search bar has the search box, the A-Z toggles
 (several letters can be on at once, **A-Z** clears them) and the sort order. Collections are created
 from a game's options menu.
 
@@ -135,5 +139,10 @@ shaders. It snaps to the position that shows the theme's original colors.
 
 Cross and Circle follow the X/O swap setting. In dialogs and menus the controller works too:
 the D-pad moves focus, Cross activates, Circle closes, and L1/R1 switch tabs.
+
+Themes, Controllers, Keyboard and Hotkeys open as full pages. The D-pad or arrow keys move to the
+nearest control, and left/right change a focused slider. While a button is waiting for a new mapping,
+the controller only sets the mapping.
+
 The classic list and grid views are under **View > Console Shelf** (uncheck it) or
 **View > Game List Mode**.

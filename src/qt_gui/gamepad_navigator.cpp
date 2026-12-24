@@ -26,7 +26,7 @@ constexpr int ConnectionCheckFrames = 60;
 
 bool IsRepeating(PadButton button) {
     return button == PadButton::Up || button == PadButton::Down || button == PadButton::Left ||
-           button == PadButton::Right;
+           button == PadButton::Right || button == PadButton::L2 || button == PadButton::R2;
 }
 
 } // namespace
@@ -59,6 +59,10 @@ void GamepadNavigator::setHandler(PadInputHandler* handler) {
     m_handler = handler;
 }
 
+void GamepadNavigator::setInputCapture(QWidget* window) {
+    m_captureWindow = window;
+}
+
 QString GamepadNavigator::controllerName() const {
     if (!m_gamepad) {
         return {};
@@ -76,6 +80,11 @@ void GamepadNavigator::refreshConnection() {
     }
     if (m_gamepad) {
         return;
+    }
+
+    // The remapping dialogs shut SDL down when they close.
+    if (!SDL_WasInit(SDL_INIT_GAMEPAD)) {
+        SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     }
 
     int count = 0;
@@ -123,6 +132,10 @@ bool GamepadNavigator::isPressed(PadButton button) const {
         return pressed(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
     case PadButton::R1:
         return pressed(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    case PadButton::L2:
+        return SDL_GetGamepadAxis(m_gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > StickThreshold;
+    case PadButton::R2:
+        return SDL_GetGamepadAxis(m_gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > StickThreshold;
     default:
         return false;
     }
@@ -143,7 +156,8 @@ void GamepadNavigator::poll() {
 
     SDL_UpdateGamepads();
 
-    const bool appActive = QApplication::activeWindow() != nullptr;
+    const bool capturing = m_captureWindow && m_captureWindow->isVisible();
+    const bool acceptsInput = QApplication::activeWindow() != nullptr && !capturing;
     const quint64 now = SDL_GetTicks();
 
     for (size_t i = 0; i < m_held.size(); ++i) {
@@ -165,7 +179,7 @@ void GamepadNavigator::poll() {
             fire = true;
         }
 
-        if (fire && appActive) {
+        if (fire && acceptsInput) {
             QMetaObject::invokeMethod(
                 this, [this, button]() { dispatch(button); }, Qt::QueuedConnection);
         }
@@ -258,6 +272,9 @@ void GamepadNavigator::bridgeToFocusWidget(PadButton button) {
     const bool usesArrows = itemView || menu || qobject_cast<QAbstractSpinBox*>(target) ||
                             qobject_cast<QRadioButton*>(target);
 
+    const bool isPage =
+        !popup && !target->isWindow() && target->window()->property(ShelfPageProperty).toBool();
+
     const auto atEdge = [itemView](bool forward) {
         if (!itemView || !itemView->model()) {
             return false;
@@ -272,28 +289,32 @@ void GamepadNavigator::bridgeToFocusWidget(PadButton button) {
 
     switch (button) {
     case PadButton::Up:
-        if (usesArrows && !(itemView && !popup && atEdge(false))) {
+        if (isPage) {
+            sendKey(target, Qt::Key_Up);
+        } else if (usesArrows && !(itemView && !popup && atEdge(false))) {
             sendKey(target, Qt::Key_Up);
         } else {
             sendKey(target, Qt::Key_Backtab, Qt::ShiftModifier);
         }
         break;
     case PadButton::Down:
-        if (usesArrows && !(itemView && !popup && atEdge(true))) {
+        if (isPage) {
+            sendKey(target, Qt::Key_Down);
+        } else if (usesArrows && !(itemView && !popup && atEdge(true))) {
             sendKey(target, Qt::Key_Down);
         } else {
             sendKey(target, Qt::Key_Tab);
         }
         break;
     case PadButton::Left:
-        if (button_widget && !qobject_cast<QRadioButton*>(target)) {
+        if (!isPage && button_widget && !qobject_cast<QRadioButton*>(target)) {
             sendKey(target, Qt::Key_Backtab, Qt::ShiftModifier);
         } else {
             sendKey(target, Qt::Key_Left);
         }
         break;
     case PadButton::Right:
-        if (button_widget && !qobject_cast<QRadioButton*>(target)) {
+        if (!isPage && button_widget && !qobject_cast<QRadioButton*>(target)) {
             sendKey(target, Qt::Key_Tab);
         } else {
             sendKey(target, Qt::Key_Right);

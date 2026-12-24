@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <QContextMenuEvent>
 #include <QFile>
 #include <QMouseEvent>
@@ -18,14 +19,13 @@
 namespace {
 
 constexpr int AnimationMs = 220;
-constexpr int HeaderHeight = 34;
-constexpr int CaptionHeight = 30;
-constexpr int RowGap = 14;
-constexpr int EmptyRowHeight = 40;
-constexpr int SideMargin = 28;
-constexpr int CoverCacheSize = 256;
 constexpr int WheelStep = 120;
-constexpr qreal SelectedScale = 1.1;
+constexpr int MinTileSize = 110;
+constexpr int MaxTileSize = 460;
+constexpr int TileMargin = 20;
+constexpr int CoverCacheKiB = 128 * 1024;
+constexpr qreal SideScale = 0.62;
+constexpr qreal RowSlide = 140;
 constexpr auto CollectionsKey = "ShelfCatalog/Collections";
 
 QChar CatalogLetter(const QString& name) {
@@ -201,12 +201,10 @@ std::vector<ShelfCatalogRow> ShelfCatalog::rows(CompatibilityInfoClass& compatIn
     };
 
     addRow("favorites", tr("Favorites"), [](const auto& entry) { return entry.favorite; });
-    result.back().emptyText = tr("Add games here from a game's options menu.");
 
     addRow("recent", tr("Last Played"), [](const auto& entry) { return entry.lastPlayed > 0; });
     std::sort(result.back().entries.begin(), result.back().entries.end(),
               byDescending(&ShelfCatalogEntry::lastPlayed));
-    result.back().emptyText = tr("Games you play will show up here.");
 
     for (auto it = m_collections.constBegin(); it != m_collections.constEnd(); ++it) {
         addRow("collection/" + it.key(), it.key(),
@@ -238,10 +236,7 @@ std::vector<ShelfCatalogRow> ShelfCatalog::rows(CompatibilityInfoClass& compatIn
                [&region](const auto& entry) { return entry.region == region; });
     }
 
-    const bool filtered = !search.isEmpty() || !letters.isEmpty();
-    std::erase_if(result, [filtered](const ShelfCatalogRow& row) {
-        return row.entries.empty() && (filtered || row.emptyText.isEmpty());
-    });
+    std::erase_if(result, [](const ShelfCatalogRow& row) { return row.entries.empty(); });
     return result;
 }
 
@@ -301,7 +296,7 @@ QString ShelfCatalog::sortName(ShelfSort sort) {
 }
 
 ShelfCatalogView::ShelfCatalogView(const ShelfCatalog& catalog, QWidget* parent)
-    : QWidget(parent), m_catalog(catalog), m_covers(CoverCacheSize) {
+    : QWidget(parent), m_catalog(catalog), m_covers(CoverCacheKiB) {
     setAttribute(Qt::WA_TranslucentBackground);
     setFocusPolicy(Qt::NoFocus);
     m_animation = new QVariantAnimation(this);
@@ -313,36 +308,41 @@ ShelfCatalogView::ShelfCatalogView(const ShelfCatalog& catalog, QWidget* parent)
             [this](const QVariant& value) { applyAnimation(value.toReal()); });
 }
 
-void ShelfCatalogView::setRows(std::vector<ShelfCatalogRow> rows) {
-    const QString previousKey = currentRow() ? currentRow()->key : QString{};
-    const int previousIndex = m_row;
+void ShelfCatalogView::setRows(std::vector<ShelfCatalogRow> rows,
+                               std::vector<ShelfSystemTile> systemTiles) {
+    const bool hadGames = std::any_of(m_rows.begin(), m_rows.end(),
+                                      [](const ShelfCatalogRow& row) { return !row.system; });
+    const QString previousKey = hadGames && currentRow() ? currentRow()->key : QString{};
 
     m_rows = std::move(rows);
+    m_systemTiles = std::move(systemTiles);
+    if (!m_systemTiles.empty()) {
+        ShelfCatalogRow system{.key = "system", .title = tr("System"), .system = true};
+        system.entries.resize(m_systemTiles.size());
+        std::iota(system.entries.begin(), system.entries.end(), 0);
+        m_rows.insert(m_rows.begin(), std::move(system));
+    }
     m_columns.assign(m_rows.size(), 0);
-    m_scrolls.assign(m_rows.size(), {});
+    m_labels.clear();
     m_row = -1;
 
-    const auto& entries = m_catalog.entries();
     for (int i = 0; i < static_cast<int>(m_rows.size()); ++i) {
-        const std::vector<int>& items = m_rows[i].entries;
-        const QString remembered = m_rememberedPaths.value(m_rows[i].key);
-        const auto it = std::find_if(items.begin(), items.end(),
-                                     [&](int entry) { return entries[entry].path == remembered; });
-        if (it != items.end()) {
-            m_columns[i] = static_cast<int>(it - items.begin());
+        const ShelfCatalogRow& row = m_rows[i];
+        const QString remembered = m_rememberedTiles.value(row.key);
+        for (int column = 0; column < static_cast<int>(row.entries.size()); ++column) {
+            if (tileKey(i, column) == remembered) {
+                m_columns[i] = column;
+                break;
+            }
         }
-        if (m_rows[i].key == previousKey && !items.empty()) {
+        if (row.key == previousKey) {
             m_row = i;
         }
+        m_labels.push_back(row.system ? row.title
+                                      : QString("%1  (%2)").arg(row.title).arg(row.entries.size()));
     }
     if (m_row < 0) {
-        for (int i = std::max(previousIndex, 0); i < static_cast<int>(m_rows.size()) && m_row < 0;
-             ++i) {
-            m_row = m_rows[i].entries.empty() ? -1 : i;
-        }
-        if (m_row < 0) {
-            selectFirstRow();
-        }
+        selectFirstRow();
     }
     updateTargets(false);
 }
@@ -351,10 +351,8 @@ void ShelfCatalogView::clearCovers() {
     m_covers.clear();
 }
 
-void ShelfCatalogView::setColors(const QColor& accent, const QColor& text, const QColor& subtext) {
-    m_accent = accent;
-    m_text = text;
-    m_subtext = subtext;
+void ShelfCatalogView::setTheme(const ShelfTheme& theme) {
+    m_theme = theme;
     update();
 }
 
@@ -368,40 +366,50 @@ int ShelfCatalogView::columnFor(int row) const {
                       std::max(0, static_cast<int>(m_rows[row].entries.size()) - 1));
 }
 
+QString ShelfCatalogView::tileKey(int row, int column) const {
+    const int entry = m_rows[row].entries[column];
+    return m_rows[row].system ? QString::number(static_cast<int>(m_systemTiles[entry].action))
+                              : m_catalog.entries()[entry].path;
+}
+
 int ShelfCatalogView::currentEntry() const {
     const ShelfCatalogRow* row = currentRow();
-    return row && !row->entries.empty() ? row->entries[columnFor(m_row)] : -1;
+    return row && !row->system ? row->entries[columnFor(m_row)] : -1;
+}
+
+const ShelfSystemTile* ShelfCatalogView::currentSystemTile() const {
+    const ShelfCatalogRow* row = currentRow();
+    return row && row->system ? &m_systemTiles[row->entries[columnFor(m_row)]] : nullptr;
 }
 
 const ShelfCatalogRow* ShelfCatalogView::currentRow() const {
     return m_row >= 0 && m_row < static_cast<int>(m_rows.size()) ? &m_rows[m_row] : nullptr;
 }
 
-QPoint ShelfCatalogView::currentCenter() const {
-    return currentEntry() < 0 ? rect().center()
-                              : tileRect(m_row, columnFor(m_row)).center().toPoint();
-}
-
 void ShelfCatalogView::select(int row, int column) {
+    if (row != m_row) {
+        m_rowShift.value = row > m_row ? 1 : -1;
+        m_position.value = column;
+    }
     m_row = row;
     m_columns[row] = column;
-    m_rememberedPaths.insert(m_rows[row].key, m_catalog.entries()[currentEntry()].path);
+    m_rememberedTiles.insert(m_rows[row].key, tileKey(row, column));
     updateTargets(true);
     emit selectionChanged();
 }
 
 bool ShelfCatalogView::moveRow(int delta) {
-    for (int row = m_row + delta; row >= 0 && row < static_cast<int>(m_rows.size()); row += delta) {
-        if (!m_rows[row].entries.empty()) {
-            select(row, columnFor(row));
-            return true;
-        }
+    const int count = static_cast<int>(m_rows.size());
+    if (m_row < 0 || count < 2) {
+        return false;
     }
-    return false;
+    const int row = (m_row + delta + count) % count;
+    select(row, columnFor(row));
+    return true;
 }
 
 bool ShelfCatalogView::moveColumn(int delta) {
-    if (currentEntry() < 0) {
+    if (!hasSelection()) {
         return false;
     }
     const int current = columnFor(m_row);
@@ -415,64 +423,35 @@ bool ShelfCatalogView::moveColumn(int delta) {
 }
 
 bool ShelfCatalogView::selectFirstRow() {
+    if (m_rows.empty()) {
+        return false;
+    }
     const auto it = std::find_if(m_rows.begin(), m_rows.end(),
-                                 [](const ShelfCatalogRow& row) { return !row.entries.empty(); });
-    const int first = it == m_rows.end() ? -1 : static_cast<int>(it - m_rows.begin());
-    if (first < 0 || first == m_row) {
+                                 [](const ShelfCatalogRow& row) { return !row.system; });
+    const int first = it == m_rows.end() ? 0 : static_cast<int>(it - m_rows.begin());
+    if (first == m_row) {
         return false;
     }
     select(first, columnFor(first));
     return true;
 }
 
-int ShelfCatalogView::rowHeight(int row) const {
-    return HeaderHeight + RowGap +
-           (m_rows[row].entries.empty() ? EmptyRowHeight : m_tileSize + CaptionHeight);
-}
-
-int ShelfCatalogView::rowTop(int row) const {
-    int top = 0;
-    for (int i = 0; i < row; ++i) {
-        top += rowHeight(i);
-    }
-    return top;
-}
-
 void ShelfCatalogView::updateMetrics() {
-    const int tileSize = std::clamp(static_cast<int>(height() * 0.44), 96, 240);
+    const int available = std::min(height() - ShelfStripHeight - 2 * TileMargin, width() / 4);
+    const int tileSize = std::clamp(available, MinTileSize, MaxTileSize);
     if (tileSize != m_tileSize) {
         m_tileSize = tileSize;
         m_covers.clear();
     }
-    m_spacing = std::max(14, m_tileSize / 8);
 }
 
 void ShelfCatalogView::updateTargets(bool animate) {
     m_animation->stop();
-
-    const int rowCount = static_cast<int>(m_rows.size());
-    const int contentHeight = rowTop(rowCount);
-    qreal vertical = (contentHeight - height()) / 2.0;
-    if (contentHeight > height()) {
-        const qreal center =
-            m_row < 0 ? 0 : rowTop(m_row) + rowHeight(m_row) / 2.0 - height() / 2.0;
-        vertical = std::clamp<qreal>(center, 0, contentHeight - height());
-    }
-    m_vertical.from = m_vertical.value;
-    m_vertical.to = vertical;
-
-    const int step = m_tileSize + m_spacing;
-    for (int i = 0; i < rowCount; ++i) {
-        const int count = static_cast<int>(m_rows[i].entries.size());
-        const qreal rowWidth = count * step - m_spacing + 2 * SideMargin;
-        qreal target = (rowWidth - width()) / 2.0;
-        if (rowWidth > width()) {
-            const qreal center =
-                SideMargin + columnFor(i) * step + m_tileSize / 2.0 - width() / 2.0;
-            target = std::clamp<qreal>(center, 0, rowWidth - width());
-        }
-        m_scrolls[i].from = m_scrolls[i].value;
-        m_scrolls[i].to = target;
+    m_position.to = m_row < 0 ? 0 : columnFor(m_row);
+    m_stripPosition.to = std::max(0, m_row);
+    m_rowShift.to = 0;
+    for (ShelfAnimatedValue* value : {&m_position, &m_stripPosition, &m_rowShift}) {
+        value->begin();
     }
 
     if (animate && isVisible()) {
@@ -483,20 +462,28 @@ void ShelfCatalogView::updateTargets(bool animate) {
 }
 
 void ShelfCatalogView::applyAnimation(qreal progress) {
-    const auto advance = [progress](RowScroll& scroll) {
-        scroll.value = scroll.from + (scroll.to - scroll.from) * progress;
-    };
-    advance(m_vertical);
-    for (RowScroll& scroll : m_scrolls) {
-        advance(scroll);
+    for (ShelfAnimatedValue* value : {&m_position, &m_stripPosition, &m_rowShift}) {
+        value->advance(progress);
     }
     update();
 }
 
-QRectF ShelfCatalogView::tileRect(int row, int column) const {
-    const qreal x = SideMargin + column * (m_tileSize + m_spacing) - m_scrolls[row].value;
-    const qreal y = rowTop(row) + HeaderHeight - m_vertical.value;
-    return QRectF(x, y, m_tileSize, m_tileSize);
+QRectF ShelfCatalogView::stripRect() const {
+    return QRectF(TileMargin, 0, width() - 2 * TileMargin, ShelfStripHeight);
+}
+
+QRectF ShelfCatalogView::tileRect(int column) const {
+    const qreal distance = column - m_position.value;
+    const qreal shrink = std::min(1.0, std::abs(distance));
+    const qreal sideSize = m_tileSize * SideScale;
+    const qreal spacing = m_tileSize / 14.0;
+    const qreal size = m_tileSize - (m_tileSize - sideSize) * shrink;
+    const qreal offset = shrink * ((m_tileSize + sideSize) / 2 + 2 * spacing) +
+                         (std::abs(distance) - shrink) * (sideSize + spacing);
+    const QPointF center(width() / 2.0 + std::copysign(offset, distance) +
+                             m_rowShift.value * RowSlide,
+                         ShelfStripHeight + (height() - ShelfStripHeight) / 2.0);
+    return QRectF(center.x() - size / 2, center.y() - size / 2, size, size);
 }
 
 QPixmap ShelfCatalogView::coverFor(int entry) {
@@ -520,99 +507,109 @@ QPixmap ShelfCatalogView::coverFor(int entry) {
         p.setBrush(QBrush(image.copy((image.width() - pixels) / 2, (image.height() - pixels) / 2,
                                      pixels, pixels)));
     }
-    p.drawRoundedRect(cover.rect(), pixels / 14.0, pixels / 14.0);
+    p.drawRoundedRect(cover.rect(), pixels / 24.0, pixels / 24.0);
     p.end();
     cover.setDevicePixelRatio(ratio);
-    m_covers.insert(entry, new QPixmap(cover));
+    m_covers.insert(entry, new QPixmap(cover), pixels * pixels / 256);
     return cover;
 }
 
-void ShelfCatalogView::paintTile(QPainter& p, int row, int column, bool selected) {
-    const ShelfCatalogEntry& game = m_catalog.entries()[m_rows[row].entries[column]];
-    const QRectF base = tileRect(row, column);
-    QRectF tile = base;
-    if (selected) {
-        const qreal grow = m_tileSize * (SelectedScale - 1.0) / 2.0;
-        const qreal border = std::max(3.0, m_tileSize / 50.0);
-        tile.adjust(-grow + border, -grow + border, grow - border, grow - border);
-        QColor glow = m_accent;
-        glow.setAlpha(m_focused ? 255 : 130);
-        p.setPen(Qt::NoPen);
-        p.setBrush(glow);
-        const qreal radius = tile.width() / 14.0 + border;
-        p.drawRoundedRect(tile.adjusted(-border, -border, border, border), radius, radius);
-    }
-    const QPixmap cover = coverFor(m_rows[row].entries[column]);
+void ShelfCatalogView::paintGame(QPainter& p, int entry, const QRectF& tile) {
+    const ShelfCatalogEntry& game = m_catalog.entries()[entry];
+    const QPixmap cover = coverFor(entry);
     p.drawPixmap(tile, cover, cover.rect());
 
     if (game.favorite) {
-        QFont font = p.font();
-        font.setPixelSize(std::max(14, m_tileSize / 7));
-        p.setFont(font);
+        QFont star = font();
+        star.setPixelSize(std::max(14, static_cast<int>(tile.width() / 8)));
+        p.setFont(star);
         p.setPen(QColor(255, 215, 0));
-        p.drawText(tile.adjusted(0, 4, -8, 0), Qt::AlignTop | Qt::AlignRight, "★");
+        p.drawText(tile.adjusted(0, 4, -10, 0), Qt::AlignTop | Qt::AlignRight, "★");
     }
     if (game.status != CompatibilityStatus::Unknown) {
-        const qreal size = std::max(8.0, m_tileSize / 16.0);
+        const qreal size = std::max(8.0, tile.width() / 20.0);
         p.setPen(QPen(QColor(0, 0, 0, 160), 2));
         p.setBrush(ShelfCompatColor(game.status));
         p.drawEllipse(QRectF(tile.left() + size, tile.bottom() - 2 * size, size, size));
     }
+}
 
-    QFont caption = font();
-    caption.setPixelSize(13);
-    caption.setBold(selected);
-    p.setFont(caption);
-    p.setPen(selected ? m_text : m_subtext);
-    const QRectF captionRect(base.left(), base.bottom() + 8, base.width(), CaptionHeight - 10);
-    p.drawText(captionRect, Qt::AlignCenter,
-               QFontMetrics(caption).elidedText(game.name, Qt::ElideRight,
-                                                static_cast<int>(captionRect.width())));
+void ShelfCatalogView::paintSystemTile(QPainter& p, const ShelfSystemTile& system,
+                                       const QRectF& tile) {
+    QLinearGradient fill(tile.topLeft(), tile.bottomRight());
+    fill.setColorAt(0, m_theme.accent);
+    fill.setColorAt(1, m_theme.accent.darker(260));
+    p.setPen(Qt::NoPen);
+    p.setBrush(fill);
+    p.drawRoundedRect(tile, tile.width() / 24, tile.width() / 24);
+
+    const qreal iconSize = tile.width() * 0.44;
+    p.drawPixmap(QRectF(tile.center().x() - iconSize / 2, tile.top() + tile.height() * 0.17,
+                        iconSize, iconSize),
+                 system.icon, system.icon.rect());
+
+    QFont name = font();
+    name.setPixelSize(std::max(11, static_cast<int>(tile.width() / 11)));
+    name.setBold(true);
+    p.setFont(name);
+    p.setPen(m_theme.text);
+    p.drawText(tile.adjusted(6, tile.height() * 0.66, -6, -tile.height() * 0.06),
+               Qt::AlignCenter | Qt::TextWordWrap, system.name);
+}
+
+void ShelfCatalogView::paintTile(QPainter& p, int column, bool selected) {
+    const QRectF tile = tileRect(column);
+    if (selected) {
+        const qreal highlight = 1.0 - std::min(1.0, std::abs(column - m_position.value));
+        const qreal border = std::max(3.0, tile.width() / 90.0);
+        const auto drawFrame = [&](qreal grow, int alpha) {
+            QColor color = m_theme.accent;
+            color.setAlpha(static_cast<int>(alpha * highlight));
+            p.setBrush(color);
+            const qreal radius = tile.width() / 24 + grow;
+            p.drawRoundedRect(tile.adjusted(-grow, -grow, grow, grow), radius, radius);
+        };
+        p.setPen(Qt::NoPen);
+        if (m_focused) {
+            for (int ring = 4; ring > 1; --ring) {
+                drawFrame(border * ring, 45);
+            }
+        }
+        drawFrame(border, m_focused ? 255 : 110);
+    }
+
+    const ShelfCatalogRow& row = m_rows[m_row];
+    if (row.system) {
+        paintSystemTile(p, m_systemTiles[row.entries[column]], tile);
+    } else {
+        paintGame(p, row.entries[column], tile);
+    }
 }
 
 void ShelfCatalogView::paintEvent(QPaintEvent*) {
+    if (!hasSelection()) {
+        return;
+    }
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
 
-    for (int row = 0; row < static_cast<int>(m_rows.size()); ++row) {
-        const qreal top = rowTop(row) - m_vertical.value;
-        if (top > height() || top + rowHeight(row) < 0) {
+    PaintShelfStrip(p, m_labels, m_row, m_stripPosition.value, stripRect(), font(), m_theme);
+
+    const qreal rowOpacity = 1.0 - std::abs(m_rowShift.value);
+    const int selected = columnFor(m_row);
+    const int count = static_cast<int>(m_rows[m_row].entries.size());
+    for (int column = 0; column < count; ++column) {
+        const QRectF tile = tileRect(column);
+        if (column == selected || tile.right() < 0 || tile.left() > width()) {
             continue;
         }
-        const ShelfCatalogRow& data = m_rows[row];
-        const bool current = row == m_row;
-        p.setOpacity(current ? 1.0 : 0.6);
-
-        QFont title = font();
-        title.setPixelSize(18);
-        title.setBold(true);
-        p.setFont(title);
-        p.setPen(m_text);
-        p.drawText(QRectF(0, top, width(), HeaderHeight - 8), Qt::AlignCenter,
-                   QString("%1  (%2)").arg(data.title).arg(data.entries.size()));
-
-        if (data.entries.empty()) {
-            QFont hint = font();
-            hint.setPixelSize(14);
-            p.setFont(hint);
-            p.setPen(m_subtext);
-            p.drawText(QRectF(0, top + HeaderHeight - 8, width(), EmptyRowHeight), Qt::AlignCenter,
-                       data.emptyText);
-            continue;
-        }
-
-        const int selected = current ? columnFor(row) : -1;
-        for (int column = 0; column < static_cast<int>(data.entries.size()); ++column) {
-            const QRectF tile = tileRect(row, column);
-            if (column != selected && tile.right() > 0 && tile.left() < width()) {
-                paintTile(p, row, column, false);
-            }
-        }
-        if (selected >= 0) {
-            paintTile(p, row, selected, true);
-        }
+        const qreal distance = std::abs(column - m_position.value);
+        p.setOpacity(rowOpacity * std::max(0.3, 1.0 - 0.15 * distance));
+        paintTile(p, column, false);
     }
+    p.setOpacity(rowOpacity);
+    paintTile(p, selected, true);
 }
 
 void ShelfCatalogView::resizeEvent(QResizeEvent* event) {
@@ -622,50 +619,59 @@ void ShelfCatalogView::resizeEvent(QResizeEvent* event) {
 }
 
 bool ShelfCatalogView::selectAt(const QPoint& pos) {
-    for (int row = 0; row < static_cast<int>(m_rows.size()); ++row) {
-        for (int column = 0; column < static_cast<int>(m_rows[row].entries.size()); ++column) {
-            if (tileRect(row, column).contains(pos)) {
-                emit clicked();
-                if (row != m_row || column != columnFor(row)) {
-                    select(row, column);
-                }
-                return true;
+    const int count = hasSelection() ? static_cast<int>(m_rows[m_row].entries.size()) : 0;
+    for (int column = 0; column < count; ++column) {
+        if (tileRect(column).contains(pos)) {
+            emit clicked();
+            if (column != columnFor(m_row)) {
+                select(m_row, column);
             }
+            return true;
         }
     }
     return false;
 }
 
 void ShelfCatalogView::mousePressEvent(QMouseEvent* event) {
-    m_pressedCover = event->button() == Qt::LeftButton && selectAt(event->pos());
+    m_pressedTile = event->button() == Qt::LeftButton && selectAt(event->pos());
+    if (m_pressedTile || event->button() != Qt::LeftButton) {
+        return;
+    }
+    const int row =
+        ShelfStripIndexAt(event->position(), m_labels, m_stripPosition.value, stripRect(), font());
+    if (row >= 0) {
+        emit clicked();
+        if (row != m_row) {
+            select(row, columnFor(row));
+        }
+    }
 }
 
 void ShelfCatalogView::mouseDoubleClickEvent(QMouseEvent* event) {
-    // The first click may have scrolled another cover under the cursor, so the selection made by
-    // that click is the one to launch.
-    if (event->button() == Qt::LeftButton && m_pressedCover) {
+    // The first click may have scrolled another tile under the cursor, so the selection made by
+    // that click is the one to open.
+    if (event->button() == Qt::LeftButton && m_pressedTile) {
         emit activated();
     }
 }
 
 void ShelfCatalogView::contextMenuEvent(QContextMenuEvent* event) {
     if (selectAt(event->pos())) {
-        emit contextRequested(event->globalPos());
+        emit contextRequested();
     }
 }
 
 void ShelfCatalogView::wheelEvent(QWheelEvent* event) {
     const QPoint delta = event->angleDelta();
-    const bool horizontal = std::abs(delta.x()) > std::abs(delta.y());
-    m_wheelRemainder += horizontal ? delta.x() : delta.y();
+    m_wheelRemainder += std::abs(delta.x()) > std::abs(delta.y()) ? delta.x() : delta.y();
     const int steps = m_wheelRemainder / WheelStep;
     m_wheelRemainder %= WheelStep;
     if (steps != 0) {
         emit clicked();
-        if (horizontal || (event->modifiers() & Qt::ShiftModifier)) {
-            moveColumn(-steps);
-        } else {
+        if (stripRect().contains(event->position())) {
             moveRow(steps > 0 ? -1 : 1);
+        } else {
+            moveColumn(-steps);
         }
     }
     event->accept();

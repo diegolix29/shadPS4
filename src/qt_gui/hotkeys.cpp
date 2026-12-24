@@ -10,11 +10,14 @@
 #include "common/config.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
+#include "gamepad_navigator.h"
 #include "hotkeys.h"
 #include "input/controller.h"
 #include "input/input_handler.h"
 #include "sdl_event_wrapper.h"
 #include "ui_hotkeys.h"
+
+static constexpr qint64 MappingStartDelayMs = 250;
 
 Hotkeys::Hotkeys(std::shared_ptr<IpcClient> ipc_client, bool isGameRunning, QWidget* parent)
     : QDialog(parent), m_ipc_client(ipc_client), GameRunning(isGameRunning), ui(new Ui::Hotkeys) {
@@ -91,6 +94,9 @@ void Hotkeys::DisableMappingButtons() {
 
     ui->buttonBox->button(QDialogButtonBox::Save)->setEnabled(false);
     ui->buttonBox->button(QDialogButtonBox::Apply)->setEnabled(false);
+
+    GamepadNavigator::Instance()->setInputCapture(this);
+    setFocus();
 }
 
 void Hotkeys::EnableMappingButtons() {
@@ -104,6 +110,11 @@ void Hotkeys::EnableMappingButtons() {
 
     ui->buttonBox->button(QDialogButtonBox::Save)->setEnabled(true);
     ui->buttonBox->button(QDialogButtonBox::Apply)->setEnabled(true);
+
+    GamepadNavigator::Instance()->setInputCapture(nullptr);
+    if (MappingButton->focusPolicy() != Qt::NoFocus) {
+        MappingButton->setFocus();
+    }
 }
 
 void Hotkeys::SetDefault() {
@@ -405,6 +416,7 @@ void Hotkeys::CheckGamePad() {
 
 void Hotkeys::StartTimer(QPushButton*& button, bool isButton) {
     MappingTimer = 3;
+    MappingStarted.start();
     MappingCompleted = false;
     mapping = button->text();
     DisableMappingButtons();
@@ -907,6 +919,11 @@ bool Hotkeys::eventFilter(QObject* obj, QEvent* event) {
 }
 
 void Hotkeys::processSDLEvents(int Type, int Input, int Value) {
+    // The press that started the mapping can still be queued at this point.
+    if (EnablePadMapping && MappingStarted.elapsed() < MappingStartDelayMs) {
+        return;
+    }
+
     if (EnablePadMapping) {
 
         if (pressedButtons.size() >= 3) {

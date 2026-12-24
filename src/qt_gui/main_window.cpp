@@ -808,18 +808,26 @@ void MainWindow::HandleShelfSystemAction(ShelfSystemAction action) {
     case ShelfSystemAction::Themes: {
         ShelfThemeDialog dialog(this);
         connect(&dialog, &ShelfThemeDialog::themeChanged, m_shelf, &ConsoleShelf::reloadTheme);
-        dialog.exec();
+        m_shelf->execPage(tr("Themes"), dialog);
         break;
     }
-    case ShelfSystemAction::Controllers:
-        ui->controllerButton->click();
+    case ShelfSystemAction::Controllers: {
+        auto* dialog = new ControlSettings(m_game_info, m_ipc_client, Config::getGameRunning(),
+                                           runningGameSerial, this);
+        m_shelf->execPage(tr("Controllers"), *dialog);
         break;
-    case ShelfSystemAction::Keyboard:
-        ui->keyboardButton->click();
+    }
+    case ShelfSystemAction::Keyboard: {
+        auto* dialog = new KBMSettings(m_game_info, m_ipc_client, Config::getGameRunning(),
+                                       runningGameSerial, this);
+        m_shelf->execPage(tr("Keyboard"), *dialog);
         break;
-    case ShelfSystemAction::Hotkeys:
-        openHotkeysWindow();
+    }
+    case ShelfSystemAction::Hotkeys: {
+        Hotkeys dialog(m_ipc_client, Config::getGameRunning(), this);
+        m_shelf->execPage(tr("Hotkeys"), dialog);
         break;
+    }
     case ShelfSystemAction::InstallPkg:
         ui->installPkgButton->click();
         break;

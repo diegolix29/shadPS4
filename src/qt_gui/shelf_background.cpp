@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <numeric>
 #include <QCursor>
 #include <QDebug>
 #include <QFile>
@@ -12,21 +13,33 @@
 #include <QPainterPath>
 #include <QRadialGradient>
 #include <QRandomGenerator>
+#include <QScreen>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
 #include <QVideoFrame>
 #include <QVideoSink>
+#include <QtConcurrent>
 
 #include "shelf_background.h"
 
 namespace {
 
-constexpr int FrameIntervalMs = 33;
+constexpr int TargetFps = 60;
+constexpr int MaxRenderThreads = 4;
+constexpr qreal SwaySpeed = 9.0;
 constexpr qreal ArtFadeSeconds = 0.45;
 constexpr int ShiftedVideoWidth = 960;
 
 qreal RandomBetween(qreal min, qreal max) {
     return min + QRandomGenerator::global()->generateDouble() * (max - min);
+}
+
+// Uses every nth refresh of the display, so frames stay evenly spaced on high refresh rates.
+int FrameIntervalMs(const QScreen* screen) {
+    const qreal refresh = std::max<qreal>(screen ? screen->refreshRate() : TargetFps, 1.0);
+    const int divisor = std::max(1, static_cast<int>((refresh + 1.0) / TargetFps));
+    return std::max(1, qRound(1000.0 * divisor / refresh));
 }
 
 } // namespace
@@ -35,9 +48,12 @@ ShelfBackground::ShelfBackground(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_OpaquePaintEvent);
     setAttribute(Qt::WA_TransparentForMouseEvents);
     m_timer = new QTimer(this);
-    m_timer->setInterval(FrameIntervalMs);
+    // A coarse timer is rounded to the 15.6 ms system tick on Windows.
+    m_timer->setTimerType(Qt::PreciseTimer);
     connect(m_timer, &QTimer::timeout, this, &ShelfBackground::advance);
     m_clock.start();
+    m_renderPool.setMaxThreadCount(
+        std::clamp(QThread::idealThreadCount() / 2, 1, MaxRenderThreads));
 }
 
 ShelfBackground::~ShelfBackground() {
@@ -139,7 +155,7 @@ void ShelfBackground::setTheme(const ShelfTheme& theme) {
         }
     }
     setAnimating(m_animating);
-    update();
+    invalidateStaticLayers();
 }
 
 void ShelfBackground::setLayerColors(const ShelfTheme& theme) {
@@ -164,7 +180,7 @@ void ShelfBackground::setLayerColors(const ShelfTheme& theme) {
         }
         ++next;
     }
-    update();
+    invalidateStaticLayers();
 }
 
 void ShelfBackground::setGameArt(const QPixmap& art) {
@@ -188,7 +204,7 @@ void ShelfBackground::setGameArt(const QPixmap& art) {
             state.shader->setChannel0(image);
         }
     }
-    update();
+    invalidateStaticLayers();
 }
 
 void ShelfBackground::setSelection(int selection) {
@@ -207,8 +223,9 @@ void ShelfBackground::renderShaders(qreal dt) {
         const qreal scale = state.layer.scale;
         const QSize size = (QSizeF(this->size()) * scale).toSize().expandedTo(QSize(1, 1));
         const QPointF mouse = QPointF(mapFromGlobal(QCursor::pos())) * scale;
-        state.shaderFrame =
-            state.shader->render(size, static_cast<float>(m_time), static_cast<float>(dt), mouse);
+        state.shaderFrame = state.shader->render(size, pixelSize(), static_cast<float>(m_time),
+                                                 static_cast<float>(dt), mouse);
+        state.shaderFrame.setDevicePixelRatio(devicePixelRatioF());
     }
 }
 
@@ -220,8 +237,8 @@ void ShelfBackground::setAnimating(bool animating) {
         }
     }
     if (animating) {
-        m_lastTick = m_clock.elapsed() / 1000.0;
-        m_timer->start();
+        m_lastTick = m_clock.nsecsElapsed() / 1e9;
+        m_timer->start(FrameIntervalMs(screen()));
     } else {
         m_timer->stop();
     }
@@ -259,7 +276,7 @@ void ShelfBackground::resizeEvent(QResizeEvent* event) {
 }
 
 void ShelfBackground::advance() {
-    const qreal now = m_clock.elapsed() / 1000.0;
+    const qreal now = m_clock.nsecsElapsed() / 1e9;
     const qreal dt = std::min<qreal>(now - m_lastTick, 0.1);
     m_lastTick = now;
     m_time += dt;
@@ -280,7 +297,7 @@ void ShelfBackground::advance() {
         const QString& dir = state.layer.direction;
         for (Particle& particle : state.particles) {
             const qreal step = particle.speed * dt;
-            const qreal sway = std::sin(m_time * 0.8 + particle.phase) * 0.3;
+            const qreal sway = std::sin(m_time * 0.8 + particle.phase) * SwaySpeed * dt;
             if (dir == "down") {
                 particle.pos += QPointF(sway, step);
             } else if (dir == "left") {
@@ -310,20 +327,123 @@ void ShelfBackground::advance() {
         }
     }
     renderShaders(dt);
+    invalidateFrame();
+}
+
+QSize ShelfBackground::pixelSize() const {
+    return (QSizeF(size()) * devicePixelRatioF()).toSize();
+}
+
+bool ShelfBackground::isStatic(const LayerState& state) const {
+    switch (state.layer.type) {
+    case ShelfLayer::Type::Gradient:
+    case ShelfLayer::Type::Vignette:
+        return true;
+    case ShelfLayer::Type::Image:
+        return !state.layer.tile || state.layer.scroll.isNull();
+    case ShelfLayer::Type::GameArt:
+        return m_artFade >= 1.0;
+    default:
+        return false;
+    }
+}
+
+void ShelfBackground::invalidateFrame() {
+    m_frameDirty = true;
     update();
 }
 
-void ShelfBackground::paintEvent(QPaintEvent*) {
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.fillRect(rect(), Qt::black);
-    for (LayerState& state : m_layers) {
+void ShelfBackground::invalidateStaticLayers() {
+    m_staticRuns.clear();
+    invalidateFrame();
+}
+
+void ShelfBackground::renderBands(QImage& target, const std::function<void(QPainter&)>& paint) {
+    const qreal ratio = target.devicePixelRatio();
+    const int width = target.width();
+    const int height = target.height();
+    const qsizetype stride = target.bytesPerLine();
+    const QImage::Format format = target.format();
+    uchar* bits = target.bits();
+
+    const int count = std::min(m_renderPool.maxThreadCount(), height);
+    QVector<int> bands(count);
+    std::iota(bands.begin(), bands.end(), 0);
+    QtConcurrent::blockingMap(&m_renderPool, bands, [&](const int& band) {
+        const int top = height * band / count;
+        const int bottom = height * (band + 1) / count;
+        QImage slice(bits + top * stride, width, bottom - top, stride, format);
+        slice.setDevicePixelRatio(ratio);
+        QPainter p(&slice);
+        p.translate(0, -top / ratio);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        paint(p);
+    });
+}
+
+void ShelfBackground::paintLayers(QPainter& p, int begin, int end) const {
+    for (int i = begin; i < end; ++i) {
         p.save();
-        p.setOpacity(state.layer.opacity);
-        paintLayer(p, state);
+        p.setOpacity(m_layers[i].layer.opacity);
+        paintLayer(p, m_layers[i]);
         p.restore();
     }
+}
+
+void ShelfBackground::renderFrame() {
+    const QSize pixels = pixelSize();
+    const qreal ratio = devicePixelRatioF();
+    if (m_frame.size() != pixels || m_frame.devicePixelRatio() != ratio) {
+        m_frame = QImage(pixels, QImage::Format_RGB32);
+        m_frame.setDevicePixelRatio(ratio);
+        m_staticRuns.clear();
+    }
+
+    const int count = m_layers.size();
+    for (int begin = 0; begin < count; ++begin) {
+        int end = begin;
+        while (end < count && isStatic(m_layers[end])) {
+            ++end;
+        }
+        if (end == begin) {
+            continue;
+        }
+        StaticRun& run = m_staticRuns[begin];
+        if (run.end != end) {
+            run.end = end;
+            run.image = QImage(pixels, begin == 0 ? QImage::Format_RGB32
+                                                  : QImage::Format_ARGB32_Premultiplied);
+            run.image.setDevicePixelRatio(ratio);
+            run.image.fill(begin == 0 ? Qt::black : Qt::transparent);
+            renderBands(run.image, [&](QPainter& p) { paintLayers(p, begin, end); });
+        }
+        begin = end;
+    }
+
+    renderBands(m_frame, [&](QPainter& p) {
+        if (count == 0 || !isStatic(m_layers.front())) {
+            p.fillRect(rect(), Qt::black);
+        }
+        for (int i = 0; i < count;) {
+            if (isStatic(m_layers[i])) {
+                const auto run = m_staticRuns.constFind(i);
+                p.drawImage(QPoint(0, 0), run->image);
+                i = run->end;
+            } else {
+                paintLayers(p, i, i + 1);
+                ++i;
+            }
+        }
+    });
+    m_frameDirty = false;
+}
+
+void ShelfBackground::paintEvent(QPaintEvent*) {
+    if (m_frameDirty || m_frame.size() != pixelSize()) {
+        renderFrame();
+    }
+    QPainter(this).drawImage(QPoint(0, 0), m_frame);
 }
 
 static void DrawCovering(QPainter& p, const QRect& target, const QImage& image) {
@@ -348,7 +468,7 @@ static void DrawCovering(QPainter& p, const QRect& target, const QPixmap& pixmap
     p.drawPixmap(dest, pixmap, pixmap.rect());
 }
 
-void ShelfBackground::paintGameArt(QPainter& p, const LayerState&) {
+void ShelfBackground::paintGameArt(QPainter& p, const LayerState&) const {
     const qreal base = p.opacity();
     if (!m_previousArt.isNull() && m_artFade < 1.0) {
         p.setOpacity(base * (1.0 - m_artFade));
@@ -359,7 +479,7 @@ void ShelfBackground::paintGameArt(QPainter& p, const LayerState&) {
     p.setOpacity(base);
 }
 
-void ShelfBackground::paintLayer(QPainter& p, LayerState& state) {
+void ShelfBackground::paintLayer(QPainter& p, const LayerState& state) const {
     const ShelfLayer& layer = state.layer;
     switch (layer.type) {
     case ShelfLayer::Type::Gradient: {
@@ -389,7 +509,11 @@ void ShelfBackground::paintLayer(QPainter& p, LayerState& state) {
         DrawCovering(p, rect(), state.videoFrame);
         break;
     case ShelfLayer::Type::Shader:
-        DrawCovering(p, rect(), state.shaderFrame);
+        if (state.shaderFrame.size() == pixelSize()) {
+            p.drawImage(QPoint(0, 0), state.shaderFrame);
+        } else {
+            DrawCovering(p, rect(), state.shaderFrame);
+        }
         break;
     case ShelfLayer::Type::GameArt:
         paintGameArt(p, state);

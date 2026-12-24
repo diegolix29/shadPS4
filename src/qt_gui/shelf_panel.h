@@ -16,10 +16,12 @@
 #include <QWidget>
 
 #include "gamepad_navigator.h"
+#include "shelf_common.h"
 #include "shelf_theme.h"
 
 class QAbstractItemView;
 class QTimer;
+class QVariantAnimation;
 
 // On-screen keyboard for typing with a controller. Physical typing works too.
 class ShelfKeyboard : public QWidget {
@@ -59,7 +61,7 @@ private:
     bool m_shift = false;
 };
 
-// Controller-friendly front end for an existing dialog. The dialog is never shown: its tabs and
+// Console-style menu for an existing dialog. The dialog is never shown: its tabs and
 // controls are listed as rows, and every change is made on the real controls, so its own loading,
 // validation and saving code stays in charge.
 class ShelfPanel : public QWidget {
@@ -138,15 +140,20 @@ private:
     void finish(bool saved);
     void updateNote();
     void ensureVisible();
+    void scrollTo(int target);
+    void animate();
 
     QRect listRect() const;
     QRect noteRect() const;
-    int rowTop(int index) const;
+    int contentHeight() const;
     QRect rowRect(int index) const;
     QRect valueRect(int index) const;
-    std::vector<QRect> tabRects() const;
+    QStringList tabLabels() const;
+    QRectF tabArea() const;
     std::vector<QRect> footerRects() const;
     void paintRow(QPainter& p, int index);
+    void paintNote(QPainter& p);
+    void paintFooter(QPainter& p);
 
     ShelfKeyboard* m_keyboard;
     ShelfTheme m_theme;
@@ -158,12 +165,14 @@ private:
     QString m_defaultNote;
     QString m_note;
     QTimer* m_refreshTimer = nullptr;
+    QVariantAnimation* m_animation = nullptr;
+    ShelfAnimatedValue m_scroll;
+    ShelfAnimatedValue m_tabPosition;
 
     std::vector<Row> m_rows;
     std::vector<FooterItem> m_footer;
     int m_current = -1;
     int m_footerIndex = 0;
-    int m_scroll = 0;
     int m_wheelRemainder = 0;
     bool m_inFooter = false;
     bool m_isDialog = false;

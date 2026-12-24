@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QFuture>
 #include <QMouseEvent>
 #include <QTimer>
@@ -56,6 +57,7 @@ private:
     bool L2Pressed = false;
     bool R2Pressed = false;
     int MappingTimer;
+    QElapsedTimer MappingStarted;
     int gamepad_count;
     QString mapping;
     QTimer* timer;

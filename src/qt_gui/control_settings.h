@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QMouseEvent>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gamepad.h>
@@ -67,6 +68,7 @@ private:
     bool MappingCompleted = false;
     QString mapping;
     int MappingTimer;
+    QElapsedTimer MappingStarted;
     int gamepad_count;
     QTimer* timer;
     QPushButton* MappingButton;

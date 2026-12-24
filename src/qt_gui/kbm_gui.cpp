@@ -13,6 +13,7 @@
 #include "common/path_util.h"
 #include "core/emulator_state.h"
 #include "game_info.h"
+#include "gamepad_navigator.h"
 #include "input/input_handler.h"
 #include "kbm_config_dialog.h"
 #include "kbm_gui.h"
@@ -168,6 +169,9 @@ void KBMSettings::DisableMappingButtons() {
     ui->buttonBox->button(QDialogButtonBox::Save)->setEnabled(false);
     ui->buttonBox->button(QDialogButtonBox::Apply)->setEnabled(false);
     ui->buttonBox->button(QDialogButtonBox::RestoreDefaults)->setEnabled(false);
+
+    GamepadNavigator::Instance()->setInputCapture(this);
+    setFocus();
 }
 
 void KBMSettings::EnableMappingButtons() {
@@ -178,6 +182,11 @@ void KBMSettings::EnableMappingButtons() {
     ui->buttonBox->button(QDialogButtonBox::Save)->setEnabled(true);
     ui->buttonBox->button(QDialogButtonBox::Apply)->setEnabled(true);
     ui->buttonBox->button(QDialogButtonBox::RestoreDefaults)->setEnabled(true);
+
+    GamepadNavigator::Instance()->setInputCapture(nullptr);
+    if (MappingButton->focusPolicy() != Qt::NoFocus) {
+        MappingButton->setFocus();
+    }
 }
 
 void KBMSettings::SaveKBMConfig(bool close_on_save) {

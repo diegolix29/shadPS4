@@ -26,6 +26,7 @@
 #include <QSpinBox>
 #include <QTextDocument>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QWheelEvent>
 
 #include "shelf_panel.h"
@@ -40,11 +41,13 @@ constexpr std::array<const char*, CharacterRows> UpperKeys = {"!@#$%^&*()_+", "Q
                                                               "ASDFGHJKL:\"|", "ZXCVBNM<>?~@"};
 
 constexpr int RefreshMs = 250;
+constexpr int AnimationMs = 180;
 constexpr int Margin = 48;
-constexpr int TitleHeight = 64;
-constexpr int TabHeight = 44;
-constexpr int FooterHeight = 64;
-constexpr int RowHeight = 46;
+constexpr int MaxListWidth = 960;
+constexpr int TitleHeight = 84;
+constexpr int FooterHeight = 60;
+constexpr int HintHeight = 36;
+constexpr int RowHeight = 54;
 constexpr int WheelStep = 120;
 
 QFont SizedFont(const QWidget* widget, int pixels, bool bold = false) {
@@ -342,6 +345,17 @@ ShelfPanel::ShelfPanel(ShelfKeyboard* keyboard, QWidget* parent)
     m_refreshTimer = new QTimer(this);
     m_refreshTimer->setInterval(RefreshMs);
     connect(m_refreshTimer, &QTimer::timeout, this, &ShelfPanel::refresh);
+
+    m_animation = new QVariantAnimation(this);
+    m_animation->setDuration(AnimationMs);
+    m_animation->setEasingCurve(QEasingCurve::OutCubic);
+    m_animation->setStartValue(0.0);
+    m_animation->setEndValue(1.0);
+    connect(m_animation, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+        m_scroll.advance(value.toReal());
+        m_tabPosition.advance(value.toReal());
+        update();
+    });
 }
 
 ShelfPanel::~ShelfPanel() {
@@ -374,7 +388,9 @@ void ShelfPanel::open(const QString& title, QWidget* source) {
     setGeometry(parentWidget()->rect());
     show();
     raise();
-    setTab(m_tabs ? m_tabs->currentIndex() : 0);
+    const int tab = m_tabs ? m_tabs->currentIndex() : 0;
+    m_tabPosition.value = tab;
+    setTab(tab);
     m_refreshTimer->start();
 }
 
@@ -598,9 +614,11 @@ void ShelfPanel::setTab(int index) {
     }
     m_rows.clear();
     m_current = -1;
-    m_scroll = 0;
+    m_scroll = {};
+    m_tabPosition.to = index;
     m_inFooter = false;
     refresh();
+    animate();
 }
 
 void ShelfPanel::changeTab(int delta) {
@@ -625,8 +643,6 @@ void ShelfPanel::moveSelection(int delta) {
             m_inFooter = true;
         } else if (next >= 0) {
             m_current = next;
-        } else {
-            m_scroll = 0;
         }
     }
     updateNote();
@@ -706,10 +722,6 @@ void ShelfPanel::adjust(int delta) {
 void ShelfPanel::chooseFrom(const QStringList& options, int current,
                             const std::function<void(int)>& onChosen) {
     QMenu menu(this);
-    menu.setStyleSheet(QString("QMenu { font-size: 15px; padding: 6px; menu-scrollable: 1; }"
-                               "QMenu::item { padding: 8px 28px; }"
-                               "QMenu::item:selected { background: %1; }")
-                           .arg(m_theme.accent.name()));
     QList<QAction*> actions;
     for (int i = 0; i < options.size(); ++i) {
         QAction* action = menu.addAction(QString(options[i]).replace("&", "&&"));
@@ -718,7 +730,7 @@ void ShelfPanel::chooseFrom(const QStringList& options, int current,
         actions.push_back(action);
     }
     menu.setActiveAction(actions.value(current));
-    const QAction* chosen = menu.exec(mapToGlobal(valueRect(m_current).bottomLeft()));
+    const QAction* chosen = ExecShelfMenu(menu, m_theme, mapToGlobal(rect().center()));
     const int index = static_cast<int>(actions.indexOf(chosen));
     if (index >= 0 && index != current) {
         onChosen(index);
@@ -966,24 +978,28 @@ void ShelfPanel::handlePadButton(PadButton button) {
 }
 
 QRect ShelfPanel::listRect() const {
-    const int top = TitleHeight + (m_tabs ? TabHeight + 14 : 0);
-    const int listWidth = (width() - 2 * Margin) * 62 / 100;
-    return QRect(Margin, top, listWidth, std::max(0, height() - top - FooterHeight - 12));
+    const int top = TitleHeight + (m_tabs ? ShelfStripHeight + 12 : 0);
+    const int listWidth = std::min(MaxListWidth, width() - 2 * Margin);
+    const int visibleRows = std::max(0, noteRect().top() - top) / RowHeight;
+    return QRect((width() - listWidth) / 2, top, listWidth, visibleRows * RowHeight);
 }
 
 QRect ShelfPanel::noteRect() const {
-    const QRect list = listRect();
-    const int left = list.right() + 24;
-    return QRect(left, list.top(), std::max(0, width() - Margin - left), list.height());
+    const int noteWidth = std::min(MaxListWidth, width() - 2 * Margin);
+    const int noteHeight = std::clamp(height() / 6, 76, 150);
+    return QRect((width() - noteWidth) / 2, height() - HintHeight - FooterHeight - noteHeight,
+                 noteWidth, noteHeight);
 }
 
-int ShelfPanel::rowTop(int index) const {
-    return index * RowHeight;
+int ShelfPanel::contentHeight() const {
+    return static_cast<int>(m_rows.size()) * RowHeight;
 }
 
 QRect ShelfPanel::rowRect(int index) const {
     const QRect list = listRect();
-    return QRect(list.left(), list.top() + rowTop(index) - m_scroll, list.width(), RowHeight);
+    const int spare = std::max(0, list.height() - contentHeight());
+    return QRect(list.left(), list.top() + spare / 2 + index * RowHeight - qRound(m_scroll.value),
+                 list.width(), RowHeight);
 }
 
 QRect ShelfPanel::valueRect(int index) const {
@@ -992,44 +1008,50 @@ QRect ShelfPanel::valueRect(int index) const {
     return QRect(row.right() - valueWidth - 12, row.top(), valueWidth, row.height());
 }
 
-std::vector<QRect> ShelfPanel::tabRects() const {
-    std::vector<QRect> rects;
-    if (!m_tabs) {
-        return rects;
+QStringList ShelfPanel::tabLabels() const {
+    QStringList labels;
+    for (int i = 0; m_tabs && i < m_tabs->count(); ++i) {
+        labels << CleanLabel(m_tabs->tabText(i));
     }
-    const QFontMetrics metrics(SizedFont(this, 16, true));
-    int total = 0;
-    for (int i = 0; i < m_tabs->count(); ++i) {
-        const int tabWidth = metrics.horizontalAdvance(CleanLabel(m_tabs->tabText(i))) + 32;
-        rects.emplace_back(total, TitleHeight, tabWidth, TabHeight);
-        total += tabWidth + 6;
-    }
-    const int offset = std::max(Margin / 2, (width() - total) / 2);
-    for (QRect& rect : rects) {
-        rect.translate(offset, 0);
-    }
-    return rects;
+    return labels;
+}
+
+QRectF ShelfPanel::tabArea() const {
+    return QRectF(Margin / 2, TitleHeight, width() - Margin, ShelfStripHeight);
 }
 
 std::vector<QRect> ShelfPanel::footerRects() const {
     std::vector<QRect> rects;
     const QFontMetrics metrics(SizedFont(this, 16, true));
-    int left = Margin;
+    const int top = height() - HintHeight - FooterHeight + 10;
+    int left = 0;
     for (const FooterItem& item : m_footer) {
-        const int itemWidth = metrics.horizontalAdvance(item.text) + 48;
-        rects.emplace_back(left, height() - FooterHeight + 6, itemWidth, FooterHeight - 20);
-        left += itemWidth + 10;
+        const int itemWidth = metrics.horizontalAdvance(item.text) + 56;
+        rects.emplace_back(left, top, itemWidth, FooterHeight - 18);
+        left += itemWidth + 12;
+    }
+    for (QRect& rect : rects) {
+        rect.translate((width() - left + 12) / 2, 0);
     }
     return rects;
 }
 
 void ShelfPanel::ensureVisible() {
-    const int viewHeight = listRect().height();
-    const int contentHeight = rowTop(static_cast<int>(m_rows.size()));
     if (m_current >= 0) {
-        const int centered = rowTop(m_current) + RowHeight / 2 - viewHeight / 2;
-        m_scroll = std::clamp(centered, 0, std::max(0, contentHeight - viewHeight));
+        scrollTo((m_current - listRect().height() / RowHeight / 2) * RowHeight);
     }
+}
+
+void ShelfPanel::scrollTo(int target) {
+    m_scroll.to = std::clamp(target, 0, std::max(0, contentHeight() - listRect().height()));
+    animate();
+}
+
+void ShelfPanel::animate() {
+    m_animation->stop();
+    m_scroll.begin();
+    m_tabPosition.begin();
+    m_animation->start();
 }
 
 void ShelfPanel::paintRow(QPainter& p, int index) {
@@ -1037,26 +1059,53 @@ void ShelfPanel::paintRow(QPainter& p, int index) {
     const QRect rect = rowRect(index).adjusted(0, 2, 0, -2);
 
     if (row.kind == RowKind::Header) {
-        p.setFont(SizedFont(this, 14, true));
+        p.setFont(SizedFont(this, 15, true));
+        const QString title = row.label.toUpper();
+        const int titleWidth = p.fontMetrics().horizontalAdvance(title) + 40;
+        const int middle = rect.center().y() + 6;
+        p.fillRect(QRect(rect.left(), middle, (rect.width() - titleWidth) / 2, 1),
+                   WithAlpha(m_theme.accent, 90));
+        p.fillRect(QRect(rect.right() - (rect.width() - titleWidth) / 2, middle,
+                         (rect.width() - titleWidth) / 2, 1),
+                   WithAlpha(m_theme.accent, 90));
         p.setPen(m_theme.accent);
-        p.drawText(rect.adjusted(4, 0, 0, -4), Qt::AlignLeft | Qt::AlignBottom,
-                   row.label.toUpper());
+        p.drawText(rect.adjusted(0, 12, 0, 0), Qt::AlignCenter, title);
         return;
     }
 
     const bool focused = index == m_current && !m_inFooter;
     p.setOpacity(row.enabled ? 1.0 : 0.45);
-    p.setPen(focused ? QPen(m_theme.accent, 2) : QPen(Qt::NoPen));
-    p.setBrush(focused ? WithAlpha(m_theme.accent, 70) : QColor(255, 255, 255, 14));
-    p.drawRoundedRect(rect.adjusted(1, 0, -1, 0), 9, 9);
+    if (focused) {
+        QLinearGradient fill(rect.topLeft(), rect.topRight());
+        fill.setColorAt(0, WithAlpha(m_theme.accent, 50));
+        fill.setColorAt(0.5, WithAlpha(m_theme.accent, 150));
+        fill.setColorAt(1, WithAlpha(m_theme.accent, 50));
+        p.setPen(QPen(m_theme.accent, 2));
+        p.setBrush(fill);
+    } else {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 90));
+    }
+    p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6);
+
+    p.setFont(SizedFont(this, 18));
+    const bool labelOnly =
+        row.kind == RowKind::Button || (row.kind == RowKind::Info && row.value.isEmpty());
+    if (labelOnly) {
+        const QRect area = rect.adjusted(20, 0, -20, 0);
+        p.setPen(row.kind == RowKind::Info ? m_theme.subtext : m_theme.text);
+        p.drawText(area, Qt::AlignCenter,
+                   p.fontMetrics().elidedText(row.label, Qt::ElideRight, area.width()));
+        p.setOpacity(1.0);
+        return;
+    }
 
     const QRect value = valueRect(index).adjusted(0, 2, 0, -2);
-    const bool wideLabel = row.kind == RowKind::Toggle || row.kind == RowKind::Button ||
-                           row.kind == RowKind::Item || row.value.isEmpty();
+    const bool wideLabel =
+        row.kind == RowKind::Toggle || row.kind == RowKind::Item || row.value.isEmpty();
     const int labelRight = wideLabel ? rect.right() - 100 : value.left() - 8;
-    const QRect labelRect(rect.left() + 16, rect.top(), labelRight - rect.left() - 16,
+    const QRect labelRect(rect.left() + 24, rect.top(), labelRight - rect.left() - 24,
                           rect.height());
-    p.setFont(SizedFont(this, 16));
     p.setPen(row.kind == RowKind::Info ? m_theme.subtext : m_theme.text);
     p.drawText(labelRect, Qt::AlignVCenter | Qt::AlignLeft,
                p.fontMetrics().elidedText(row.label, Qt::ElideRight, labelRect.width()));
@@ -1087,12 +1136,8 @@ void ShelfPanel::paintRow(QPainter& p, int index) {
         if (!row.value.isEmpty()) {
             p.setPen(Qt::NoPen);
             p.setBrush(m_theme.accent);
-            p.drawEllipse(QRectF(rect.left() + 5, rect.center().y() - 3, 7, 7));
+            p.drawEllipse(QRectF(rect.left() + 9, rect.center().y() - 3, 7, 7));
         }
-        break;
-    case RowKind::Button:
-        p.setPen(m_theme.subtext);
-        p.drawText(rect.adjusted(0, 0, -20, 0), Qt::AlignVCenter | Qt::AlignRight, "›");
         break;
     case RowKind::Slider: {
         const QRectF track(value.left() + 26, value.center().y() - 3, value.width() - 100, 6);
@@ -1121,25 +1166,56 @@ void ShelfPanel::paintRow(QPainter& p, int index) {
     p.setOpacity(1.0);
 }
 
+void ShelfPanel::paintNote(QPainter& p) {
+    if (m_note.isEmpty()) {
+        return;
+    }
+    const QRect note = noteRect().adjusted(16, 4, -16, -4);
+    const int flags = Qt::AlignCenter | Qt::TextWordWrap;
+    p.setFont(SizedFont(this, 16));
+    if (p.fontMetrics().boundingRect(note, flags, m_note).height() > note.height()) {
+        p.setFont(SizedFont(this, 13));
+    }
+    p.setPen(m_theme.subtext);
+    p.drawText(note, flags, m_note);
+}
+
+void ShelfPanel::paintFooter(QPainter& p) {
+    const std::vector<QRect> footer = footerRects();
+    p.setFont(SizedFont(this, 16, true));
+    for (int i = 0; i < static_cast<int>(footer.size()); ++i) {
+        const bool focused = m_inFooter && i == m_footerIndex;
+        const qreal radius = footer[i].height() / 2.0;
+        p.setPen(Qt::NoPen);
+        p.setBrush(focused ? m_theme.accent : QColor(0, 0, 0, 110));
+        p.drawRoundedRect(footer[i], radius, radius);
+        p.setPen(m_theme.text);
+        p.drawText(footer[i], Qt::AlignCenter, m_footer[i].text);
+    }
+
+    QStringList hints;
+    if (m_tabs) {
+        hints << tr("L1 R1 / PgUp PgDn  Tabs");
+    }
+    hints << tr("◄ ►  Change") << tr("OPTIONS / Menu  Save");
+    p.setPen(m_theme.subtext);
+    p.setFont(SizedFont(this, 14));
+    p.drawText(QRect(0, height() - HintHeight, width(), HintHeight), Qt::AlignCenter,
+               hints.join("        "));
+}
+
 void ShelfPanel::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.fillRect(rect(), QColor(8, 10, 16, 225));
+    p.fillRect(rect(), QColor(6, 8, 14, 140));
 
     p.setPen(m_theme.text);
-    p.setFont(SizedFont(this, 26, true));
-    p.drawText(QRect(Margin, 0, width() - 2 * Margin, TitleHeight), Qt::AlignCenter,
+    p.setFont(SizedFont(this, 32, true));
+    p.drawText(QRect(Margin, 10, width() - 2 * Margin, TitleHeight - 10), Qt::AlignCenter,
                p.fontMetrics().elidedText(m_title, Qt::ElideRight, width() - 2 * Margin));
-
-    const std::vector<QRect> tabs = tabRects();
-    p.setFont(SizedFont(this, 16, true));
-    for (int i = 0; i < static_cast<int>(tabs.size()); ++i) {
-        const bool active = i == m_tabs->currentIndex();
-        p.setPen(Qt::NoPen);
-        p.setBrush(active ? m_theme.accent : QColor(255, 255, 255, 18));
-        p.drawRoundedRect(tabs[i].adjusted(0, 3, 0, -3), 9, 9);
-        p.setPen(active ? m_theme.text : m_theme.subtext);
-        p.drawText(tabs[i], Qt::AlignCenter, CleanLabel(m_tabs->tabText(i)));
+    if (m_tabs) {
+        PaintShelfStrip(p, tabLabels(), m_tabs->currentIndex(), m_tabPosition.value, tabArea(),
+                        font(), m_theme);
     }
 
     const QRect list = listRect();
@@ -1151,33 +1227,8 @@ void ShelfPanel::paintEvent(QPaintEvent*) {
     }
     p.setClipping(false);
 
-    const QRect note = noteRect();
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(255, 255, 255, 12));
-    p.drawRoundedRect(note, 12, 12);
-    p.setPen(m_theme.subtext);
-    p.setFont(SizedFont(this, 15));
-    p.drawText(note.adjusted(20, 18, -20, -18), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
-               m_note);
-
-    const std::vector<QRect> footer = footerRects();
-    p.setFont(SizedFont(this, 16, true));
-    for (int i = 0; i < static_cast<int>(footer.size()); ++i) {
-        const bool focused = m_inFooter && i == m_footerIndex;
-        p.setPen(Qt::NoPen);
-        p.setBrush(focused ? m_theme.accent : QColor(255, 255, 255, 28));
-        p.drawRoundedRect(footer[i], 10, 10);
-        p.setPen(m_theme.text);
-        p.drawText(footer[i], Qt::AlignCenter, m_footer[i].text);
-    }
-
-    const int hintsLeft = footer.empty() ? Margin : footer.back().right() + 20;
-    p.setPen(m_theme.subtext);
-    p.setFont(SizedFont(this, 13));
-    p.drawText(
-        QRect(hintsLeft, height() - FooterHeight, width() - Margin - hintsLeft, FooterHeight - 8),
-        Qt::AlignVCenter | Qt::AlignRight,
-        tr("L1 R1 / PgUp PgDn  Tabs      ◄ ►  Change      OPTIONS / Menu  Save"));
+    paintNote(p);
+    paintFooter(p);
 }
 
 void ShelfPanel::resizeEvent(QResizeEvent* event) {
@@ -1191,12 +1242,11 @@ void ShelfPanel::mousePressEvent(QMouseEvent* event) {
     }
     const QPoint pos = event->pos();
 
-    const std::vector<QRect> tabs = tabRects();
-    for (int i = 0; i < static_cast<int>(tabs.size()); ++i) {
-        if (tabs[i].contains(pos)) {
-            setTab(i);
-            return;
-        }
+    const int tab =
+        ShelfStripIndexAt(event->position(), tabLabels(), m_tabPosition.value, tabArea(), font());
+    if (tab >= 0) {
+        setTab(tab);
+        return;
     }
     const std::vector<QRect> footer = footerRects();
     for (int i = 0; i < static_cast<int>(footer.size()); ++i) {
@@ -1239,8 +1289,6 @@ void ShelfPanel::wheelEvent(QWheelEvent* event) {
     m_wheelRemainder += event->angleDelta().y();
     const int steps = m_wheelRemainder / WheelStep;
     m_wheelRemainder %= WheelStep;
-    const int overflow = rowTop(static_cast<int>(m_rows.size())) - listRect().height();
-    m_scroll = std::clamp(m_scroll - steps * RowHeight * 2, 0, std::max(0, overflow));
-    update();
+    scrollTo(qRound(m_scroll.to) - steps * RowHeight * 2);
     event->accept();
 }

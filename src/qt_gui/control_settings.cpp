@@ -10,8 +10,11 @@
 #include "common/path_util.h"
 #include "control_settings.h"
 #include "core/emulator_state.h"
+#include "gamepad_navigator.h"
 #include "input/controller.h"
 #include "ui_control_settings.h"
+
+static constexpr qint64 MappingStartDelayMs = 250;
 
 ControlSettings::ControlSettings(std::shared_ptr<GameInfoClass> game_info_get,
                                  std::shared_ptr<IpcClient> ipc_client, bool isGameRunning,
@@ -794,6 +797,9 @@ void ControlSettings::DisableMappingButtons() {
     ui->buttonBox->button(QDialogButtonBox::Save)->setEnabled(false);
     ui->buttonBox->button(QDialogButtonBox::Apply)->setEnabled(false);
     ui->buttonBox->button(QDialogButtonBox::RestoreDefaults)->setEnabled(false);
+
+    GamepadNavigator::Instance()->setInputCapture(this);
+    setFocus();
 }
 
 void ControlSettings::EnableMappingButtons() {
@@ -808,6 +814,11 @@ void ControlSettings::EnableMappingButtons() {
     ui->buttonBox->button(QDialogButtonBox::Save)->setEnabled(true);
     ui->buttonBox->button(QDialogButtonBox::Apply)->setEnabled(true);
     ui->buttonBox->button(QDialogButtonBox::RestoreDefaults)->setEnabled(true);
+
+    GamepadNavigator::Instance()->setInputCapture(nullptr);
+    if (MappingButton->focusPolicy() != Qt::NoFocus) {
+        MappingButton->setFocus();
+    }
 }
 
 void ControlSettings::ConnectAxisInputs(QPushButton*& button) {
@@ -833,6 +844,7 @@ void ControlSettings::ConnectAxisInputs(QPushButton*& button) {
 
 void ControlSettings::StartTimer(QPushButton*& button, bool isButton) {
     MappingTimer = 3;
+    MappingStarted.start();
     isButton ? EnableButtonMapping = true : EnableAxisMapping = true;
     MappingCompleted = false;
     mapping = button->text();
@@ -942,6 +954,12 @@ void ControlSettings::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void ControlSettings::processSDLEvents(int Type, int Input, int Value) {
+    // The press that started the mapping can still be queued at this point.
+    if ((EnableButtonMapping || EnableAxisMapping) &&
+        MappingStarted.elapsed() < MappingStartDelayMs) {
+        return;
+    }
+
     if (EnableButtonMapping) {
 
         if (pressedButtons.size() >= 3) {
