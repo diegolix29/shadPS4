@@ -241,7 +241,13 @@ void IpcClient::stopGame() {
 
     writeLine("STOP");
 
-    if (!process->waitForFinished(100)) {
+#ifdef ENABLE_PGO_GENERATE
+    // Killing the process would discard the profile it writes on exit.
+    constexpr int stop_timeout_ms = 30000;
+#else
+    constexpr int stop_timeout_ms = 100;
+#endif
+    if (!process->waitForFinished(stop_timeout_ms)) {
         LOG_WARNING(IPC, "Process did not close gracefully, terminating...");
         process->kill();
     }

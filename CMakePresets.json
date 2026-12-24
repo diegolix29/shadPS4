@@ -57,6 +57,22 @@
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "ENABLE_QT_GUI": "ON"
       }
+    },
+    {
+      "name": "x64-Clang-Release-Qt-PGO-Generate",
+      "displayName": "Clang x64 Release with Qt (PGO instrumented)",
+      "inherits": ["x64-Clang-Release-Qt"],
+      "cacheVariables": {
+        "ENABLE_PGO": "GENERATE"
+      }
+    },
+    {
+      "name": "x64-Clang-Release-Qt-PGO-Use",
+      "displayName": "Clang x64 Release with Qt (PGO optimized)",
+      "inherits": ["x64-Clang-Release-Qt"],
+      "cacheVariables": {
+        "ENABLE_PGO": "USE"
+      }
     }
   ]
 }

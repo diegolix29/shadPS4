@@ -41,6 +41,7 @@ option(ENABLE_QT_GUI "Enable the Qt GUI. If not selected then the emulator uses 
 option(ENABLE_DISCORD_RPC "Enable the Discord RPC integration" ON)
 option(ENABLE_UPDATER "Enables the options to updater" ON)
 option(ENABLE_TESTS "Build unit tests (requires GTest)" OFF)
+include(cmake/PGO.cmake)
 
 # First, determine whether to use CMAKE_OSX_ARCHITECTURES or CMAKE_SYSTEM_PROCESSOR.
 if (APPLE AND CMAKE_OSX_ARCHITECTURES)
@@ -1609,6 +1610,13 @@ else()
         src/sdl_window.h
         src/sdl_window.cpp
     )
+endif()
+
+if (ENABLE_PGO STREQUAL "GENERATE")
+    target_sources(shadps4 PRIVATE src/common/pgo_profile.cpp)
+    target_compile_definitions(shadps4 PRIVATE ENABLE_PGO_GENERATE)
+    set_source_files_properties(src/common/pgo_profile.cpp PROPERTIES
+        COMPILE_DEFINITIONS "PGO_RAW_PROFILE_DIR=\"${PGO_RAW_PROFILE_DIR}\"")
 endif()
 
 create_target_directory_groups(shadps4)
